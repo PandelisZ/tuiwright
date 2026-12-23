@@ -120,3 +120,5 @@ for a map of the code.
 ## License
 
 MIT
+
+The bundled font, JetBrains Mono, is under the SIL Open Font License 1.1.
