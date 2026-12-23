@@ -14,8 +14,6 @@ cd /path/to/gode
 cargo build --release -p roder-cli
 # point the tests at it:
 export GODE_BIN=/path/to/gode/target/release/gode
-# or:
-export GODE_BIN=/Users/pz/w/gode/bin/gode
 ```
 
 These tests use the gode CLI's mock-provider path. You'll want to set a
@@ -37,6 +35,4 @@ pytest examples/gode/
 | `test_bracketed_paste` | pasting a multi-line string is one composer edit |
 
 The tests are deliberately tolerant — they assert on text presence
-rather than exact layout, so reskinning gode does not break them. The
-fragile bits (exact cell positions, colours) live in
-`test_visual_regression.py` which uses `ScreenSnapshotExtension`.
+rather than exact layout, so reskinning gode does not break them.

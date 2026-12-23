@@ -111,12 +111,18 @@ move any hand-tweaks to a different file if you want them preserved.
 from __future__ import annotations
 
 import pytest
-from syrupy.assertion import SnapshotAssertion
-
-from tuiwright import ScreenSnapshotExtension, TuiSession
-
+{imports}
 pytestmark = pytest.mark.asyncio
 '''
+
+
+_IMPORTS = """
+from tuiwright import TuiSession
+"""
+_SNAPSHOT_IMPORTS = """from syrupy.assertion import SnapshotAssertion
+
+from tuiwright import ScreenSnapshotExtension, TuiSession
+"""
 
 
 def generate_test(
@@ -148,6 +154,7 @@ def generate_test(
         timestamp=_now_iso(),
         cast_path=cast_path,
         command=_format_command(spawn_cmd),
+        imports=_SNAPSHOT_IMPORTS if use_snapshot else _IMPORTS,
     )
     cols_arg = cols if cols is not None else header.width
     rows_arg = rows if rows is not None else header.height

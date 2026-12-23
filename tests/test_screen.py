@@ -169,3 +169,19 @@ class TestMaskAndDiff:
         assert a.diff(make_screen(["one"])) == "size: 3x2 -> 3x1"
         red = make_screen(["\x1b[31mone\x1b[0m", "two"], cols=3)
         assert a.diff(red) == "row 0: style changed in columns 0-2"
+
+
+def test_exact_box_title_wins() -> None:
+    s = make_screen(
+        [
+            "╭ Settings (advanced) ╮",
+            "│ first               │",
+            "╰─────────────────────╯",
+            "╭─ Settings ───── x ─╮ ",
+            "│ second             │ ",
+            "╰────────────────────╯ ",
+        ]
+    )
+    assert "second" in s.region(title="Settings").text
+    assert "first" in s.region(title="Settings (").text
+    assert "first" in s.region(title="Sett").text

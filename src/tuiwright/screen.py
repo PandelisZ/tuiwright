@@ -265,8 +265,8 @@ class Screen:
     ) -> Region:
         """Part of the screen, by box title or by row and column ranges.
 
-        A title matches the first box whose top border contains it, and gives
-        the inside of that box. Ranges are half-open: ``rows=(0, 1)`` is the
+        A title gives the inside of the first box with that title, or failing
+        that, the first whose top border contains it. Ranges are half-open: ``rows=(0, 1)`` is the
         first row. Raises ``LookupError`` if no box has the title.
         """
         if title is not None:
@@ -403,8 +403,14 @@ _BOTTOM_LEFT = frozenset("└┕┖┗╰╚╘╙")
 _LEFT_EDGE = frozenset("│┃║╎╏┆┇┊┋├┝┠┣╞╟╠")
 
 
+_BORDER_LINE = re.compile(r"[\u2500-\u257f]+")
+
+
 def _find_titled_region(screen: Screen, title: str) -> Region | None:
     """Find the inside of a box whose top border contains ``title``.
+
+    A box with exactly that title wins over one that only contains it, so
+    ``"Settings"`` isn't mistaken for ``"Settings (advanced)"``.
 
     The nearest corner on each side of the title must be a top-left and a
     top-right one; other text on the border (a second title, a close
@@ -414,6 +420,7 @@ def _find_titled_region(screen: Screen, title: str) -> Region | None:
     if not title:
         raise ValueError("region title must not be empty")
     pattern = re.compile(re.escape(title))
+    partial: Region | None = None
     for top, row in enumerate(screen.cells):
         for start, end in match_columns(row, pattern):
             left = _nearest_corner(row, range(start - 1, -1, -1), _TOP_LEFT, _TOP_RIGHT)
@@ -421,9 +428,14 @@ def _find_titled_region(screen: Screen, title: str) -> Region | None:
             if left is None or right is None:
                 continue
             bottom = _find_bottom(screen, top, left)
-            if bottom is not None:
-                return Region(screen, top + 1, bottom, left + 1, right, title)
-    return None
+            if bottom is None:
+                continue
+            region = Region(screen, top + 1, bottom, left + 1, right, title)
+            border = "".join(cell.char for cell in row[left + 1 : right])
+            if title.strip() in (part.strip() for part in _BORDER_LINE.split(border)):
+                return region
+            partial = partial or region
+    return partial
 
 
 def box_titles(screen: Screen) -> list[str]:

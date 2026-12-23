@@ -30,7 +30,7 @@ from 0.
 
 | Command | |
 |---|---|
-| `run [--cols 100] [--rows 30] [--cwd DIR] [-e NAME=VALUE] -- CMD...` | Start an app |
+| `run [--cols 100] [--rows 30] [--cwd DIR] [-e NAME=VALUE] [--clean-env] -- CMD...` | Start an app |
 | `screen [--scrollback]` | Print the screen, optionally with rows that scrolled away |
 | `press KEY... [--times N]` | `press ctrl+p down down enter` |
 | `type TEXT [--enter]`, `paste TEXT` | |
@@ -62,6 +62,9 @@ $ tuiwright codegen --input /tmp/tuiwright-501/casts/default-3f9c2ab1.cast --out
 ## Good to know
 
 - A session ends by itself after an hour without a command.
+- The app inherits your environment variables, API keys included.
+  `run --clean-env` passes on only `PATH`, `HOME` and locale; add more with `-e`.
+- Text that starts with a dash needs `--` first: `tuiwright type -- "-v"`.
 - After the app exits, its last screen stays available until you `close`.
 - Sessions live in a private directory that only your user can open. The
   recording there contains everything typed and shown, including secrets.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from tuiwright._emulator import Emulator
@@ -144,3 +146,28 @@ def test_title_clipboard_bell_and_osc_log() -> None:
     assert emu.clipboard == "héllo"
     assert emu.bell_count == 1  # the BELs ending an OSC don't count
     assert ("9", "4;1;50") in emu.osc_log
+
+
+@pytest.mark.parametrize(
+    ("start", "end"), [("\x1b]0;", "\x07"), ("\x1b]0;", "\x1b\\"), ("\x1b_G", "\x1b\\"), ("\x1bPq", "\x1b\\")]
+)
+def test_megabytes_in_one_string_sequence(start: str, end: str) -> None:
+    """Images arrive as thousands of chunks; rescanning them all took minutes."""
+    emu = Emulator(cols=20, rows=2)
+    began = time.monotonic()
+    emu.feed(start.encode())
+    for _ in range(4000):
+        emu.feed(b"x" * 1000)
+    for byte in end.encode() + b"done":
+        emu.feed(bytes([byte]))
+    assert Screen.from_emulator(emu).row(0) == "done"
+    assert time.monotonic() - began < 5
+
+
+def test_a_string_cut_short_across_chunks() -> None:
+    emu = Emulator(cols=20, rows=2)
+    for chunk in (b"\x1b]0;tit", b"le", b"\x1b", b"[1mok"):
+        emu.feed(chunk)
+    screen = Screen.from_emulator(emu)
+    assert screen.row(0) == "ok"
+    assert screen.cell(0, 0).bold
