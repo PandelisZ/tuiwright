@@ -56,6 +56,8 @@ snapshots are drawn differently. Remove `agg_path` and `png(theme=)`.
 - Borders drawn with the line-drawing character set showed as letters.
 - `ESC E`, origin mode, several tab and cursor movements, wide characters at
   the right edge, and overwriting half of a wide character.
+- `tuiwright codegen` no longer waits for text that was already on screen, or
+  settles twice in a row.
 
 ### Removed
 - `TuiConfig.agg_path` and the `theme` argument of `png()`.
