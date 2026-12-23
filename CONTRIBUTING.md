@@ -82,14 +82,7 @@ intentional.
 
 ## Release
 
-```bash
-# 1. bump version in pyproject.toml + src/tuiwright/__init__.py
-# 2. update CHANGELOG.md
-uv build
-uv publish    # requires PyPI token in env
-git tag v0.X.Y
-git push --tags
-```
+See "Release process" in [AGENTS.md](AGENTS.md#release-process).
 
 ## Reporting bugs
 

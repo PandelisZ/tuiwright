@@ -1,3 +1,7 @@
+---
+description: "Set up a project, write a first test for a terminal app, run it, and add a snapshot."
+---
+
 # Quickstart
 
 Five minutes to your first passing test.
@@ -42,10 +46,7 @@ asyncio_default_fixture_loop_scope = "function"
 ## 3. Write your first test
 
 ```python title="tests/test_htop.py"
-import pytest
 from tuiwright import TuiSession
-
-pytestmark = pytest.mark.asyncio
 
 
 async def test_htop_renders_header(tui: TuiSession) -> None:
@@ -59,11 +60,7 @@ async def test_htop_quits_on_q(tui: TuiSession) -> None:
     await tui.start("htop", cols=80, rows=24)
     await tui.wait_for_text("CPU")
     await tui.press("q")
-    await tui.wait_for_predicate(
-        lambda _: not tui.alive,
-        timeout=2,
-        description="htop exit",
-    )
+    assert await tui.wait_for_exit() == 0
 ```
 
 ## 4. Run it
@@ -81,25 +78,19 @@ tests/test_htop.py::test_htop_quits_on_q     PASSED
 
 ## 5. Add a snapshot
 
-Snapshots freeze the rendered screen so future changes show up as a
-reviewable diff.
+A snapshot saves the whole screen, so later changes show up as a diff. Pick
+a screen that looks the same every time. htop's main view shows live
+numbers, but its help page doesn't change:
 
 ```python title="tests/test_htop_layout.py"
-import pytest
-from syrupy.assertion import SnapshotAssertion
-from tuiwright import TuiSession
-from tuiwright._snapshot import ScreenSnapshotExtension
-
-pytestmark = pytest.mark.asyncio
-
-
-async def test_htop_initial_layout(
-    tui: TuiSession, snapshot: SnapshotAssertion
-) -> None:
-    await tui.start("htop", cols=120, rows=30)
+async def test_htop_help_layout(tui, screen_snapshot):
+    await tui.start("htop", cols=120, rows=40)
     await tui.wait_for_text("CPU")
+    await tui.press("h")
+    await tui.wait_for_text("Press any key to return")
     await tui.wait_for_stable(quiet_ms=200)
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+    # Hide the version number, so an htop update doesn't fail the test.
+    assert tui.screen.mask(r"\d+\.\d+\.\d+", regex=True) == screen_snapshot
 ```
 
 First run — create the snapshot:
@@ -111,7 +102,7 @@ uv run pytest --snapshot-update
 Then commit the generated `.screen` file under `tests/__snapshots__/`.
 Subsequent runs check against it.
 
-## What's happening under the hood
+## What happens in a test
 
 ```mermaid
 sequenceDiagram
@@ -131,13 +122,14 @@ sequenceDiagram
     TuiSession->>PTY: write "q"
     PTY->>App: stdin "q"
     App->>App: exit
-    PTY-->>TuiSession: EIO (child closed)
-    Test->>TuiSession: wait_for_predicate(not alive)
-    TuiSession-->>Test: matched
+    PTY-->>TuiSession: app exited
+    Test->>TuiSession: wait_for_exit()
+    TuiSession-->>Test: exit code 0
 ```
 
 ## Next steps
 
+- [Set up your coding agent](guides/ai-agents.md) to write tests for you
 - Build a [Hello, TUI](hello-tui.md) demo from scratch
 - Understand [why we never use `sleep()`](concepts/waiting.md)
 - Learn the [full key syntax](input/keys.md)

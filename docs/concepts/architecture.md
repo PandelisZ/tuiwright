@@ -1,3 +1,7 @@
+---
+description: "How tuiwright works inside: pseudo-terminal, emulator, input encoders, screen model, session and plugin."
+---
+
 # Architecture
 
 `tuiwright` is built as six layers. Each one has a single
@@ -20,9 +24,9 @@ responsibility, and each one is replaceable in principle (e.g. swap
 │ 3. Input encoders                                           │
 │    Key→bytes, mouse SGR (1006), bracketed paste, focus      │
 ├─────────────────────────────────────────────────────────────┤
-│ 2. Terminal emulator (pyte)                                 │
-│    Parse PTY bytes → Screen + DEC mode tracking +           │
-│    asciinema cast tee                                       │
+│ 2. Terminal emulator (tokenizer + pyte)                     │
+│    Parse PTY bytes → Screen + mode tracking,                │
+│    answers to terminal queries                              │
 ├─────────────────────────────────────────────────────────────┤
 │ 1. PTY transport (ptyprocess + asyncio)                     │
 │    spawn / read (loop.add_reader) / write / resize /        │
@@ -49,9 +53,14 @@ bytes.
 
 ## Layer 2 — Terminal emulator
 
-`tuiwright._emulator.Emulator` wraps `pyte.Screen` + `pyte.ByteStream`:
+`tuiwright._emulator.Emulator` puts a tokenizer (`_sequences.py`) in front of
+`pyte.Screen`:
 
-- Feeds output bytes into a VT102 parser.
+- Splits output into whole escape sequences. It handles or drops the ones
+  pyte would misread and draw as text.
+- Answers queries such as cursor position and device attributes, as a
+  terminal would.
+- Keeps the alternate screen separate and tracks the kitty keyboard flags.
 - Subclasses `pyte.Screen` to track every DEC private mode the app
   enables — mouse (1000/1002/1003/1006), bracketed paste (2004), focus
   (1004), alt screen (1049).
@@ -72,9 +81,8 @@ common "why doesn't my test work" question.
 - `encode_paste("hello") → b"\x1b[200~hello\x1b[201~"`
 - `encode_focus(in_=True) → b"\x1b[I"`
 
-These produce exactly the byte sequences a real terminal (alacritty,
-iTerm2, ghostty, xterm) sends in xterm-262color mode. Apps written
-against `crossterm`, `termion`, or `ncurses` parse them identically.
+These are the bytes xterm-compatible terminals send. If the app has enabled
+the kitty keyboard protocol, `encode_key` follows that instead.
 
 ## Layer 4 — Screen model
 
@@ -89,8 +97,7 @@ screen.find(r"\d+", regex=True)  # list[Position]
 screen.region(title="Logs")      # heuristic detection of framed blocks
 ```
 
-Regions detect ratatui-style box-drawn frames (`┌─ Title ─┐`)
-heuristically. When that's not enough, fall back to explicit
+Regions are found by the title in a box's top border. When that's not enough, fall back to explicit
 `rows=(top, bottom), cols=(left, right)`.
 
 ## Layer 5 — `TuiSession`
@@ -106,10 +113,9 @@ async with TuiSession() as t:
     assert "hello" in t.screen.text
 ```
 
-`TuiSession` does **no waiting magic**: every method that injects
-input returns immediately; you compose them with explicit
-`wait_for_*` primitives. This is why tests don't get flaky on slow
-machines — there are no implicit sleeps to tune.
+Input methods return once the terminal has accepted the bytes. They don't
+wait for the app to react; that is what the `wait_for_*` methods are for.
+`click_text` is the exception: it waits for its target to appear.
 
 ## Layer 6 — Pytest plugin
 
@@ -118,6 +124,7 @@ entry-point. Installing the package gives you:
 
 - `tui` fixture (function-scoped, auto-stops)
 - `tui_factory` fixture (for multi-session tests)
+- `screen_snapshot` fixture
 - `@pytest.mark.tui(cols=120, rows=40, timeout=10)`
 - `--tui-trace`, `--tui-cols`, `--tui-rows`, `--tui-timeout` CLI flags
 - Automatic asciinema cast retention on failed tests
@@ -126,13 +133,11 @@ entry-point. Installing the package gives you:
 
 Living off to the side of the main layers:
 
-- `tuiwright._snapshot.ScreenSnapshotExtension` — serialises a
+- `tuiwright.ScreenSnapshotExtension` — serialises a
   `Screen` to a text file with ASCII frame + JSON sidecar of cell
   attributes. Reviewable as a PR diff.
-- `tuiwright._snapshot.PNGSnapshotExtension` — renders the current
+- `tuiwright.PNGSnapshotExtension` — renders the current
   cast file to PNG via `agg`, then pixel-diffs with `pixelmatch`.
 
 Both plug into syrupy, so you get `--snapshot-update` and the rest of
 syrupy's review machinery for free.
-
-Next: [Sessions →](sessions.md)

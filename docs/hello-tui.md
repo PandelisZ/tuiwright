@@ -1,3 +1,7 @@
+---
+description: "Build a small terminal app and test its keys, mouse, paste and resize handling."
+---
+
 # Hello, TUI
 
 A complete walkthrough: build a tiny TUI, then write a test suite that
@@ -28,14 +32,15 @@ def setup():
     write(
         CSI + "?1049h",   # alt screen
         CSI + "?25l",     # hide cursor
-        CSI + "?1006h",   # SGR mouse
+        CSI + "?1000h",   # report mouse clicks
+        CSI + "?1006h",   # ...in SGR format
         CSI + "?2004h",   # bracketed paste
         CSI + "?1004h",   # focus events
     )
 
 
 def teardown():
-    write(CSI + "?1004l", CSI + "?2004l", CSI + "?1006l",
+    write(CSI + "?1004l", CSI + "?2004l", CSI + "?1000l", CSI + "?1006l",
           CSI + "?25h", CSI + "?1049l")
 
 
@@ -119,10 +124,7 @@ async def test_ctrl_s_saves(tui: TuiSession):
 async def test_mouse_click(tui: TuiSession):
     await tui.start(APP)
     await tui.wait_for_text("Ready")
-    await tui.wait_for_predicate(
-        lambda _: tui._emu.is_mouse_tracking(),
-        timeout=2,
-    )
+    await tui.wait_for_mode("mouse")
     await tui.click(row=5, col=10)
     await tui.wait_for_text("mouse")
 
@@ -130,10 +132,7 @@ async def test_mouse_click(tui: TuiSession):
 async def test_paste(tui: TuiSession):
     await tui.start(APP)
     await tui.wait_for_text("Ready")
-    await tui.wait_for_predicate(
-        lambda _: tui._emu.is_bracketed_paste(),
-        timeout=2,
-    )
+    await tui.wait_for_mode("paste")
     await tui.paste("from clipboard")
     await tui.wait_for_text("paste")
 

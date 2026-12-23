@@ -1,0 +1,126 @@
+{% extends "main.html" %}
+
+{% block site_nav %}
+  {# Keep the menu for phones, where the header has no tabs. #}
+  <div class="md-sidebar md-sidebar--primary home-drawer" data-md-component="sidebar" data-md-type="navigation">
+    <div class="md-sidebar__scrollwrap"><div class="md-sidebar__inner">{% include "partials/nav.html" %}</div></div>
+  </div>
+{% endblock %}
+
+{% block container %}
+<div class="md-content home" data-md-component="content">
+
+  <section class="home-hero">
+    <h1>End-to-end tests for terminal&nbsp;apps</h1>
+    <div class="home-hero__row">
+      <p>tuiwright runs your real program in a real terminal session, presses keys, clicks, and checks what is on the screen. You write a normal pytest test.</p>
+      <div class="home-hero__start">
+        <div class="home-command"><code>uv add --dev tuiwright</code><button type="button" data-copy="uv add --dev tuiwright">Copy</button></div>
+        <p><a class="home-button" href="{{ 'quickstart/' | url }}">Write your first test</a> <a href="{{ 'guides/ai-agents/' | url }}">Set up your coding agent</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-demo" aria-label="Example test" data-demo data-first="{{ demo.first }}">
+    <div class="home-demo__code">
+      <div class="home-demo__signature highlight"><code><span class="k">async def</span> <span class="nf">test_add_a_task</span><span class="p">(</span>tui<span class="p">):</span></code></div>
+      <ol class="highlight">
+        {% for step in demo.steps %}
+          {% if step.svg %}
+            <li><button type="button" data-step="{{ loop.index0 }}"{% if loop.index0 == demo.first %} aria-current="step"{% endif %}><code>{{ step.code | safe }}</code></button></li>
+          {% else %}
+            <li class="gap" aria-hidden="true"></li>
+          {% endif %}
+        {% endfor %}
+      </ol>
+      <div class="home-demo__run"><button type="button" data-run>Run the test</button><span>or pick a line to see the screen after it</span></div>
+    </div>
+    <div class="home-demo__screen">
+      {% for step in demo.steps if step.svg %}
+        <div data-screen="{{ demo.steps.index(step) }}"{% if demo.steps.index(step) != demo.first %} hidden{% endif %}>{{ step.svg | safe }}</div>
+      {% endfor %}
+    </div>
+    <p class="home-note">These screens were captured by running this test when this page was built. The first one is empty because a program needs a moment to draw, and that is why the next line waits.</p>
+  </section>
+
+  <section class="home-split">
+    <div>
+      <h2>When a test fails, you see the screen</h2>
+      <p>Tests wait for something to appear, never for a number of seconds. If it doesn't appear, the error shows what was there instead, whether the app was still running, and where to find a recording.</p>
+      <p>If the app crashes, the wait stops at once and reports the exit code or signal.</p>
+      <p><a href="{{ 'concepts/waiting/' | url }}">How waiting works</a></p>
+    </div>
+    <figure>
+      <figcaption class="highlight"><code>await tui.wait_for_text(<span class="s2">"Call the bank"</span>, timeout=1)</code></figcaption>
+      <pre class="home-terminal" tabindex="0">{{ demo.failure | e }}</pre>
+    </figure>
+  </section>
+
+  <section class="home-input">
+    <h2>The app gets what a terminal would send</h2>
+    <p>Your program can't tell it is being tested. Key presses follow the keyboard protocol it asked for, clicks arrive as mouse events, and it can query the terminal and get an answer. It works the same for Ratatui, Bubble Tea, Textual, Ink, curses or your own escape codes.</p>
+    <table class="home-keys">
+      <thead><tr><th scope="col">You write</th><th scope="col">The app reads</th></tr></thead>
+      <tbody>
+        {% for call, sent in demo.input %}
+          <tr><td><code>tui.{{ call | e }}</code></td><td><code>{{ sent | e }}</code></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p><a href="{{ 'input/keys/' | url }}">Keys</a>, <a href="{{ 'input/mouse/' | url }}">mouse</a>, <a href="{{ 'input/paste/' | url }}">paste</a>, <a href="{{ 'input/resize-focus/' | url }}">resize and focus</a></p>
+  </section>
+
+  <section class="home-split home-split--flip">
+    <div>
+      <h2>Snapshots you can read in a pull request</h2>
+      <p><code>assert tui.screen == screen_snapshot</code> saves the whole screen as a text file: every character, colour and style. When the interface changes, the diff shows how.</p>
+      <p><a href="{{ 'snapshots/cell-grid/' | url }}">Screen snapshots</a></p>
+    </div>
+    <pre class="home-terminal home-diff" tabindex="0" aria-label="Snapshot diff before and after finishing a task">{{ demo.snapshot_diff | safe }}</pre>
+  </section>
+
+  <section class="home-split">
+    <div>
+      <h2>Use the app once, get a test</h2>
+      <p><code>tuiwright record</code> lets you use the app as you normally would, then writes the test. It adds a wait for what appeared after each step.</p>
+      <p>This is the test it wrote from the session at the top of this page.</p>
+      <p><a href="{{ 'recording/' | url }}">Record a test</a></p>
+    </div>
+    <pre class="home-code highlight" tabindex="0"><code>{{ demo.generated | safe }}</code></pre>
+  </section>
+
+  <section class="home-agents">
+    <div>
+      <h2>Give it to your coding agent</h2>
+      <p>With tuiwright, an agent can start the interface it is building, look at it and check that it works. The skills teach it to look at the app first, wait properly and confirm that the test can fail.</p>
+      <p><a href="{{ 'guides/ai-agents/' | url }}">Agent setup</a>, <a href="{{ 'llms.txt' | url }}">llms.txt</a>, <a href="{{ 'llms-full.txt' | url }}">llms-full.txt</a></p>
+    </div>
+    <div class="home-agents__do">
+      <h3>Install the skills</h3>
+      <div class="home-command"><code>npx skills add PandelisZ/tuiwright</code><button type="button" data-copy="npx skills add PandelisZ/tuiwright">Copy</button></div>
+      <h3>Or paste this into any agent</h3>
+      <div class="home-prompt"><p id="agent-prompt">Read https://pandelisz.github.io/tuiwright/llms.txt and add end-to-end tests for this project's terminal interface with tuiwright. Run the app and look at its screen first. Start with startup, the most used action and a clean exit.</p><button type="button" data-copy-from="agent-prompt">Copy</button></div>
+    </div>
+  </section>
+
+  <section class="home-compare">
+    <h2>How it differs from other tools</h2>
+    <dl>
+      <div><dt>pexpect, expect</dt><dd>Match a stream of text. They don't know where things are on a full-screen display.</dd></div>
+      <div><dt>Textual Pilot, teatest, Ratatui's TestBackend</dt><dd>Fast tests inside one framework. They don't start your real program or terminal. Use both.</dd></div>
+      <div><dt>VHS, asciinema</dt><dd>Made for recording demos. tuiwright saves its recordings in asciinema's format.</dd></div>
+      <div><dt>Microsoft tui-test</dt><dd>The same idea for TypeScript, with its own test runner. tuiwright is for Python and pytest.</dd></div>
+    </dl>
+  </section>
+
+  <section class="home-release">
+    <div>
+      <h2>New in {{ release.version }}</h2>
+      <p>Released {{ release.date }}</p>
+      <p><a href="{{ 'changelog/' | url }}">Full changelog</a></p>
+    </div>
+    <div class="home-release__summary">{{ release.summary | safe }}</div>
+  </section>
+
+</div>
+{% endblock %}

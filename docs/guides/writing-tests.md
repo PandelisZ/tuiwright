@@ -1,4 +1,8 @@
-# Writing good tests
+---
+description: "Patterns for reliable tests: startup signals, pairing actions with waits, regions, naming and speed."
+---
+
+# Write good tests
 
 The single biggest predictor of a maintainable TUI test suite is how
 you handle **timing**. Get that right and everything else follows.
@@ -28,8 +32,8 @@ async def test_save_flow(tui):
     await tui.press("ctrl+s")
     await tui.wait_for_text("Saved")
 
-    # 4. assert
-    assert "Saved" in tui.screen.row(0)
+    # 4. assert on anything else that should now be true
+    assert "modified" not in tui.screen.row(0)
 ```
 
 Every action has a paired wait. The assertion runs against a known
@@ -52,10 +56,7 @@ Strategies, in order of preference:
    focus at startup — those modes are a reliable "I'm initialized"
    signal:
    ```python
-   await tui.wait_for_predicate(
-       lambda _: tui._emu.is_mouse_tracking() and tui._emu.is_bracketed_paste(),
-       timeout=5,
-   )
+   await tui.wait_for_mode("mouse", "paste")
    ```
 
 ## Don't over-assert
@@ -88,10 +89,13 @@ five `await tui.press(...)` calls can collapse into fewer events.
 for _ in range(5):
     await tui.press("down")
 
-# Reliable
-for _ in range(5):
+# Reliable: one key per frame
+await tui.press("down", times=5, delay=0.02)
+
+# Most reliable: wait for the effect of each
+for item in ("Second", "Third"):
     await tui.press("down")
-    await tui.wait_for_stable(quiet_ms=50)
+    await tui.wait_for_text(f"› {item}")
 ```
 
 For text input, `tui.type` with a `delay=` is faster than
@@ -170,11 +174,7 @@ Run with `pytest --durations=10` to find the slowest tests.
 - Test files (`tests/test_*.py`)
 - Fixtures (`tests/conftest.py`, `tests/fixtures/`)
 - Snapshots (`tests/__snapshots__/`) — yes, **commit them**
-- `.gitignore` for `*.actual.png` and `*.diff.png`
 
 Don't commit:
 
 - Asciinema casts from passing tests (handled by `--tui-trace=retain-on-failure`)
-- `.actual.*` / `.diff.*` files (snapshot mismatch artefacts)
-
-Next: [Debugging flakes →](debugging.md)

@@ -1,4 +1,8 @@
-# Screens & regions
+---
+description: "Reading the screen: text, cells, colours, search, regions, masks and diffs."
+---
+
+# Screens and regions
 
 A `Screen` is an immutable snapshot of the terminal grid at one
 moment. Cells are addressed `(row, col)`, 0-based, top-left origin.
@@ -6,7 +10,7 @@ moment. Cells are addressed `(row, col)`, 0-based, top-left origin.
 ## Accessing the screen
 
 ```python
-screen = tui.screen        # rebuilt on each access — cheap
+screen = tui.screen
 ```
 
 The screen is **not** a live view. If you want the latest state,
@@ -47,7 +51,6 @@ assert "Ready" in tui.screen.text
 ## Searching
 
 ```python
-from re import Pattern
 import re
 
 screen.contains("Ready")
@@ -65,23 +68,22 @@ screen.find(r"\d+", regex=True)                     # all matches
 A `Region` is a rectangular sub-view of a screen. Use them to scope
 assertions to one panel and avoid false matches.
 
-### By title (heuristic)
+### By title
 
-`tuiwright` looks for ratatui-style framed blocks
-(`┌─ Title ─┐ … └─────┘`):
+Name a box by the text in its top border (`╭ Logs ───╮`):
 
 ```python
 logs = tui.region(title="Logs")
 assert "saved" in logs.text
 ```
 
-The heuristic walks the box-drawing characters around the title to
-find the inside rectangle. It works for the default ratatui
-`Block::default().borders(Borders::ALL).title("Logs")` plus the
-double-line variant.
+The region is the inside of the box. Plain, rounded, thick and double
+borders work, and so do borders with other text on them, such as a second
+title or a close button. The title only has to contain the text you give; the
+first match from the top is used. If there is none, `region` raises
+`LookupError`.
 
-If the heuristic doesn't match (custom borders, different chars),
-fall back to explicit coordinates.
+For panels without a border, use coordinates.
 
 ### By coordinates
 
@@ -101,7 +103,34 @@ region.rows                  # height
 region.cols                  # width
 region.contains("foo")
 region.contains(r"v\d+\.\d+", regex=True)
+region.find("foo")           # positions in screen coordinates, ready for click()
+region.cell(0, 0)            # relative to the region
+region.cells                 # the grid of cells
 ```
+
+## Hiding values that change
+
+`mask` returns a copy with every match overwritten, which keeps ids and
+clocks out of snapshots:
+
+```python
+stable = tui.screen.mask(r"(?<=thread )[0-9a-f]{8}", regex=True)
+assert stable == screen_snapshot
+```
+
+## Comparing two screens
+
+```python
+before = tui.screen
+await tui.press("down")
+await tui.wait_for_stable()
+print(before.diff(tui.screen))   # the rows that changed; "" if none
+```
+
+## Wide characters
+
+CJK characters and emoji fill two cells. The second cell has `char == ""`,
+so text reads naturally (`"你好"`) while `find` still returns true columns.
 
 ## Equality
 
@@ -152,13 +181,9 @@ for pos in errors:
 
 ### Wait until a region has a specific value
 
-`wait_for_text` accepts a region — it re-derives the region from the
-current screen on every poll, so it stays correct even as the screen
-updates:
+`wait_for_text` accepts a box title or a `Region`, and looks it up again on
+every poll:
 
 ```python
-panel = tui.region(title="Output")
-await tui.wait_for_text("done", region=panel, timeout=10)
+await tui.wait_for_text("done", region="Output", timeout=10)
 ```
-
-Next: [Waiting (no sleep!) →](waiting.md)

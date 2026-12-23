@@ -1,4 +1,8 @@
-# Resize & focus
+---
+description: "Resizing the terminal, focus events and the terminal modes tuiwright tracks."
+---
+
+# Resize and focus
 
 ## Resize
 
@@ -80,32 +84,26 @@ async def test_focus(tui):
 For strict tests:
 
 ```python
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_focus_events(),
-    timeout=2,
-    description="focus reporting enabled",
-)
+await tui.wait_for_mode("focus")
 await tui.focus(in_=False)
 ```
 
 ## DEC mode reference
 
-The framework tracks these private modes. Query via
-`tui._emu.private_modes` (a `frozenset[int]`) or the helper
-predicates:
+`tui.screen.modes` holds the numbers of all modes the app has turned on.
+`tui.mode_enabled(name)` and `await tui.wait_for_mode(name)` take a name or a
+number:
 
-| Code | What | Helper |
+| Code | What | Name |
 |---|---|---|
-| 1000 | X10 mouse tracking | `is_mouse_tracking()` |
-| 1002 | Button-event mouse | `is_mouse_tracking()` |
-| 1003 | Any-event mouse (incl. hover) | `is_mouse_tracking()` |
-| 1004 | Focus events | `is_focus_events()` |
-| 1006 | SGR mouse encoding | (combined w/ 1000/1002/1003) |
-| 1049 | Alt screen buffer | – |
-| 2004 | Bracketed paste | `is_bracketed_paste()` |
+| 1 | Application cursor keys | `app_cursor` |
+| 1000 | Mouse clicks | `mouse` |
+| 1002 | Mouse clicks and drags | `mouse` |
+| 1003 | All mouse movement | `mouse`, `hover` |
+| 1004 | Focus events | `focus` |
+| 1006 | SGR mouse encoding | – |
+| 1049 | Alternate screen | `alt_screen` |
+| 2004 | Bracketed paste | `paste` |
 
-`is_mouse_tracking()` returns true if any of 1000/1002/1003 is on —
-those are the "is the app listening for mouse" modes. 1006 is the
-encoding choice; it can be on without any tracking active.
-
-Next: [Cell-grid snapshots →](../snapshots/cell-grid.md)
+`mouse` is on if any of 1000, 1002 or 1003 is. `kitty_keyboard` works too,
+though it isn't one of these numbered modes.

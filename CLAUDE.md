@@ -21,7 +21,11 @@ Six layers, bottom up:
    `loop.add_reader`, writes raw bytes, resizes via `TIOCSWINSZ`. Puts
    the slave's line discipline in **raw mode** so bytes pass through
    verbatim (this is load-bearing — without it, DEL/Ctrl-S are eaten).
-2. `_emulator.py` — wraps `pyte.Screen` + `pyte.ByteStream`. Tracks DEC
+   Output processing (`ONLCR`) stays on, as in a real terminal.
+2. `_sequences.py` + `_emulator.py` — a tokenizer in front of
+   `pyte.Screen`. Handle sequences pyte misparses in `Emulator._csi` /
+   `_osc`; never let raw ones through. Also answers terminal queries,
+   and tracks the alternate screen, kitty keyboard flags and DEC
    private modes (mouse 1000/1002/1003/1006, paste 2004, focus 1004).
 3. `_input.py` — encoders. Keys (`encode_key`), mouse SGR (`encode_mouse`),
    bracketed paste (`encode_paste`), focus (`encode_focus`).
@@ -89,24 +93,26 @@ For PNG snapshot work you need `agg` on PATH (`brew install agg` or
 | `wait_for_text` times out but the text is clearly on screen | The region was passed as a snapshot Region — fixed in v0.1 but worth checking the bounds | Re-derive bounds each poll (see `wait_for_text` impl) |
 | Rapid keypresses are dropped | Target app debounces or processes events per render tick | `await tui.wait_for_stable(quiet_ms=80)` between presses |
 | `Ctrl-S` does nothing | Slave PTY line discipline interprets `\x13` as XOFF | Raw mode is enabled in `_pty.spawn`; if a test bypasses `start()`, set it manually |
-| Mouse click ignored | App hasn't enabled mouse tracking yet | `await tui.wait_for_predicate(lambda _: tui._emu.is_mouse_tracking(), …)` before clicking |
+| Mouse click ignored | App hasn't enabled mouse tracking yet | `await tui.wait_for_mode("mouse")` before clicking |
 | Snapshot diffs on whitespace | `Screen.row()` strips trailing spaces; `row_padded()` doesn't | Use `row()` for content checks, `row_padded()` for layout snapshots |
 
 ## What lives where
 
 ```
 src/tuiwright/
-├── session.py            # 430 LOC — main API
-├── screen.py             # 245 LOC — public model
-├── _input.py             # 290 LOC — encoder tables + parsers
-├── _pty.py               # 195 LOC — ptyprocess wrapper
-├── _emulator.py          # 125 LOC — pyte + DEC modes
-├── _snapshot/cells.py    #  90 LOC — screen→text snapshots
-├── _snapshot/png.py      #  65 LOC — PNG snapshots via agg
-├── _trace/recorder.py    #  90 LOC — asciinema cast writer
-└── pytest_plugin.py      # 165 LOC — fixtures + CLI flags
+├── session.py            # main API
+├── screen.py             # public model
+├── _input.py             # encoder tables + parsers, legacy and kitty
+├── _env.py               # the child's environment
+├── _sequences.py         # escape-sequence tokenizer
+├── _pty.py               # ptyprocess wrapper
+├── _emulator.py          # pyte + DEC modes
+├── _snapshot/cells.py    # screen→text snapshots
+├── _snapshot/png.py      # PNG snapshots via agg
+├── _trace/recorder.py    # asciinema cast writer
+└── pytest_plugin.py      # fixtures + CLI flags
 
-tests/                    # 84 tests, ~5 s, zero flakes
+tests/                    # ~300 tests, ~13 s, zero flakes
 examples/gode/            # 5 tests against a real ratatui binary
 .claude/skills/           # Skills for AI agents driving this repo
 ```
@@ -119,7 +125,16 @@ If you're invoked here as a slash command, these are loaded:
 - `/tuiwright-run` — run the right pytest command for a goal
 - `/tuiwright-debug` — investigate a flaky or hanging test
 
-See `.claude/skills/<name>/SKILL.md` for each.
+See `.claude/skills/<name>/SKILL.md` for each. People install these in their
+own projects, so they must not refer to files in this repo. `tuiwright-test`
+holds the whole API as a cheat sheet: update it when the API changes.
+
+## Docs site
+
+`docs/` plus `overrides/` and `scripts/docs/`, built with
+`uv run --group docs mkdocs build --strict`. Every page needs a
+`description` in its front matter (it feeds `llms.txt`). The front page's
+screens and output come from running `scripts/docs/demo.py` during the build.
 
 ## Cross-agent compatibility
 

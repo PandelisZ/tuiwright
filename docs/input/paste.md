@@ -1,3 +1,7 @@
+---
+description: "Bracketed paste, multi-line text and the fallback for apps without it."
+---
+
 # Paste
 
 Bracketed paste lets an app distinguish "the user typed this letter
@@ -39,11 +43,7 @@ For strict tests where you want to fail loudly if paste mode isn't
 on:
 
 ```python
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_bracketed_paste(),
-    timeout=2,
-    description="bracketed paste enabled",
-)
+await tui.wait_for_mode("paste")
 await tui.paste("hello")
 ```
 
@@ -113,5 +113,3 @@ await tui.wait_for_text("def f():")
 # 4-space indent should be preserved (no autocompletion eating it)
 assert "    return 42" in tui.screen.text
 ```
-
-Next: [Resize & focus →](resize-focus.md)

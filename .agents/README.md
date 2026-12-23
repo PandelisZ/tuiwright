@@ -39,6 +39,11 @@ Each agent has its own loader logic:
 If your agent doesn't look in any of the above paths, copy
 `.agents/skills/` into whatever location your runtime expects.
 
+## Installing them elsewhere
+
+`npx skills add PandelisZ/tuiwright` installs these in any project, so keep
+them free of references to this repo.
+
 ## Adding a new skill
 
 Mirror this structure across all three locations:

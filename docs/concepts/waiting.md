@@ -1,7 +1,11 @@
-# Waiting (no sleep!)
+---
+description: "Every wait_for_* method, when to use which, and why tests should never sleep."
+---
+
+# Wait for the app
 
 The #1 cause of flaky TUI tests is `asyncio.sleep(N)`. `tuiwright` has
-three primitives that replace every legitimate use of `sleep`. **Learn
+primitives that replace every legitimate use of `sleep`. **Learn
 these; use nothing else.**
 
 !!! danger "Don't do this"
@@ -27,7 +31,7 @@ Polls until a substring or regex appears.
 await tui.wait_for_text("Ready")
 await tui.wait_for_text("Ready", timeout=10)
 await tui.wait_for_text(r"v\d+\.\d+", regex=True)
-await tui.wait_for_text("error", region=tui.region(title="Logs"))
+await tui.wait_for_text("error", region="Logs")
 ```
 
 Returns the `re.Match` object so you can extract groups:
@@ -37,8 +41,49 @@ match = await tui.wait_for_text(r"id=(\w+)", regex=True)
 job_id = match.group(1)
 ```
 
+`region` also takes a box title, which doesn't have to be on screen yet:
+
+```python
+await tui.wait_for_text("Themes", region="Settings")
+```
+
 On timeout, the error includes a full dump of the last screen so you
-can see exactly what the app rendered.
+can see exactly what the app rendered. If the app exits first, the wait
+fails immediately with `TuiExitedError` (a `TuiTimeoutError`) and the exit
+code, rather than using up the timeout.
+
+## `wait_for_text_gone`
+
+```python
+await tui.press("escape")
+await tui.wait_for_text_gone("Settings")
+```
+
+The text must stay gone for `stable_quiet_ms`, so a redraw that briefly
+clears the screen doesn't count.
+
+## `wait_for_mode`
+
+Waits until the app has enabled terminal modes, so that input isn't sent
+too early:
+
+```python
+await tui.wait_for_mode("mouse", "paste")
+```
+
+Names: `mouse`, `hover`, `paste`, `focus`, `alt_screen`, `app_cursor`,
+`kitty_keyboard`, or a DEC private mode number. `tui.mode_enabled(name)`
+checks without waiting.
+
+## `wait_for_exit`
+
+Returns the exit code. It is `-N` if signal N killed the app, so a crash
+is never mistaken for a clean exit:
+
+```python
+await tui.press("q")
+assert await tui.wait_for_exit() == 0
+```
 
 ## `wait_for_predicate`
 
@@ -60,16 +105,24 @@ Use this for:
 - Cursor position checks
 - Cell-attribute checks ("the OK button should turn green")
 - Cross-region invariants ("all error rows should have a ✗ in col 0")
-- Process state ("the app should have exited") — pass `lambda _: not tui.alive`
+- State outside the screen: `tui.title`, `tui.clipboard`, `tui.bell_count`
 
 ## `wait_for_stable`
 
-Returns when no output has arrived for `quiet_ms`.
+Returns when the visible screen has not changed for `quiet_ms`.
 
 ```python
 await tui.wait_for_stable(quiet_ms=100)
 await tui.wait_for_stable(quiet_ms=200, timeout=3)
 ```
+
+Pass `region` to ignore an animation or clock elsewhere:
+
+```python
+await tui.wait_for_stable(region="Files")
+```
+
+On timeout the error shows the last rows that changed.
 
 Use this:
 
@@ -86,16 +139,16 @@ Use this:
   per render tick:
 
     ```python
-    for _ in range(3):
-        await tui.press("backspace")
-        await tui.wait_for_stable(quiet_ms=80)
+    await tui.press("down")
+    await tui.wait_for_stable(quiet_ms=80)
+    await tui.press("enter")
     ```
 
 - **Before snapshotting**, so the captured screen is stable:
 
     ```python
     await tui.wait_for_stable(quiet_ms=200)
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+    assert tui.screen == screen_snapshot
     ```
 
 ## How polling works
@@ -118,14 +171,12 @@ The default poll interval (20 ms) is right for almost every test. You
 can change it per-session:
 
 ```python
-from tuiwright import TuiSession
-from tuiwright.session import TuiConfig
+from tuiwright import TuiConfig, TuiSession
 
 session = TuiSession(TuiConfig(poll_interval=0.005))   # 5 ms polls
 ```
 
-But honestly, if you're tweaking this, you probably have a different
-problem.
+If a test needs this to pass, it is probably missing a wait.
 
 ## `TuiTimeoutError`
 
@@ -133,11 +184,13 @@ When a wait times out, you get:
 
 ```
 TuiTimeoutError: timed out after 5.0s waiting for text 'Saved'.
+command: myapp notes.txt (running)
+terminal: 80x24, modes [1000, 1006, 1049, 2004]
+cast: /tmp/pytest-of-you/pytest-3/test_save0/session-3de479067009.cast
 --- last screen ---
-gode  gemini/gemini-3.1-pro-preview-customtools high                                                                          idle
-
-No transcript yet. Ask gode to inspect, edit, or run something.
-... (full screen) ...
+╭ Overwrite notes.txt? ────╮
+│  Yes      No             │
+╰──────────────────────────╯
 --- end ---
 ```
 
@@ -149,29 +202,23 @@ account for.
 
 ??? question "I'm waiting for text that's clearly on screen"
 
-    You're probably checking a region that was captured *before* the
-    screen updated. Pass the region by **kwarg** to `wait_for_text` —
-    we re-derive it from the current screen on every poll:
+    It may be wrapped over two lines, or outside the `region` you gave.
+    Or you read the region's text once, before the screen changed. Let
+    `wait_for_text` look it up instead:
 
     ```python
-    # bad: region captured once, never re-checked
-    panel = tui.region(title="Logs")
-    text = panel.text
-    if "done" not in text:
-        ...
+    # bad: the text was read once and never again
+    text = tui.region(title="Logs").text
+    assert "done" in text
 
-    # good: re-derived on every poll
-    await tui.wait_for_text("done", region=tui.region(title="Logs"))
+    # good: looked up again on every poll
+    await tui.wait_for_text("done", region="Logs")
     ```
 
 ??? question "I'm waiting for the app to exit"
 
     ```python
-    await tui.wait_for_predicate(
-        lambda _: not tui.alive,
-        timeout=2,
-        description="exit",
-    )
+    await tui.wait_for_exit()
     ```
 
 ??? question "My snapshot tests are flaky"
@@ -179,5 +226,3 @@ account for.
     Add a `wait_for_stable` before the assertion. Cursor position
     twitches are the most common culprit (the cursor is part of the
     snapshot header).
-
-Next: [Keys →](../input/keys.md)

@@ -1,3 +1,7 @@
+---
+description: "The tui, tui_factory, tui_config and screen_snapshot fixtures, failure reports and asyncio setup."
+---
+
 # Fixtures
 
 `tuiwright` registers a pytest plugin via the standard `pytest11`
@@ -60,6 +64,22 @@ async def test_override(tui_config, tui):
 
 You usually don't need this — the marker is more declarative.
 
+## `screen_snapshot`
+
+Syrupy's `snapshot`, set up for cell-grid screen snapshots:
+
+```python
+async def test_screen(tui, screen_snapshot):
+    await tui.start("myapp")
+    await tui.wait_for_stable(quiet_ms=200)
+    assert tui.screen == screen_snapshot
+```
+
+## Failure reports
+
+When a test fails, the report includes each session's command, exit code,
+terminal modes, cast path and last screen, whichever assertion failed.
+
 ## `snapshot` (from syrupy)
 
 Comes with `syrupy`, which `tuiwright` pulls in as a runtime
@@ -67,7 +87,7 @@ dependency. Combine with one of the `tuiwright` snapshot extensions:
 
 ```python
 from syrupy.assertion import SnapshotAssertion
-from tuiwright._snapshot import ScreenSnapshotExtension, PNGSnapshotExtension
+from tuiwright import ScreenSnapshotExtension, PNGSnapshotExtension
 
 
 async def test_screen(tui, snapshot: SnapshotAssertion):
@@ -89,9 +109,9 @@ If most tests start the same way, factor it into a helper rather than
 a fixture (so each test stays self-documenting):
 
 ```python
-async def _ready(tui, gode_bin, gode_env):
-    await tui.start([gode_bin], env=gode_env, cols=140, rows=44)
-    await tui.wait_for_text("Ask gode to work on this repo", timeout=12)
+async def _ready(tui, myapp_bin, myapp_env):
+    await tui.start([myapp_bin], env=myapp_env, cols=140, rows=44)
+    await tui.wait_for_text("? help", timeout=12)
     await tui.wait_for_stable(quiet_ms=150)
 ```
 
@@ -147,5 +167,3 @@ This means:
 
 Without `asyncio_mode = "auto"`, add `pytestmark = pytest.mark.asyncio`
 at the top of every test file.
-
-Next: [Marker →](marker.md)

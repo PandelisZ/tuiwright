@@ -1,4 +1,8 @@
-# `@pytest.mark.tui`
+---
+description: "Per-test terminal size, timeout and strictness with @pytest.mark.tui."
+---
+
+# Test marker
 
 Per-test configuration without depending on `tui_config` directly.
 
@@ -20,6 +24,9 @@ async def test_big_screen(tui):
 | `rows` | 24 | Terminal height |
 | `timeout` | 5.0 | Default `wait_for_*` timeout (seconds) |
 | `strict_mouse` | `False` | Raise instead of warn when mouse input is sent before the app enabled tracking |
+| `answer_queries` | `True` | Reply to terminal queries (cursor position, colours…) |
+
+Any other argument is an error.
 
 The marker takes precedence over CLI flags (`--tui-cols`, `--tui-rows`,
 `--tui-timeout`).
@@ -68,5 +75,3 @@ The plugin registers `tui` as a known marker, so you won't get
 "unknown marker" warnings. If you've enabled strict markers
 (`filterwarnings = error::pytest.PytestUnknownMarkWarning`), this is
 seamless.
-
-Next: [CLI flags →](cli.md)

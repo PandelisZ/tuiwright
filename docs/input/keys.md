@@ -1,3 +1,7 @@
+---
+description: "Key names and modifiers for press(), typing text, and the kitty keyboard protocol."
+---
+
 # Keys
 
 `tui.press("…")` sends one keystroke. `tui.type("…")` sends literal
@@ -21,6 +25,15 @@ await tui.press("shift+tab")
 await tui.press("ctrl+shift+f5")
 await tui.press("alt+left")
 ```
+
+Repeat a key with `times`; add `delay` (seconds) if the app debounces:
+
+```python
+await tui.press("backspace", times=3)
+await tui.press("down", times=5, delay=0.02)
+```
+
+The plus key is `"+"`, `"ctrl++"` or `"plus"`.
 
 ## Modifiers
 
@@ -68,6 +81,7 @@ await tui.press("alt+left")
 |---|---|
 | `f1` … `f4` | `\x1bOP` … `\x1bOS` (SS3) |
 | `f5` … `f12` | `\x1b[15~` … `\x1b[24~` |
+| `f13` … `f20` | `\x1b[25~` … `\x1b[34~` |
 | With modifiers | `\x1b[15;M~` (M = modifier param) |
 
 ## Modifier math
@@ -128,26 +142,39 @@ await tui.type("café — 日本語")
 
 ## What real terminals send
 
-`tuiwright`'s encoder produces bytes identical to alacritty, iTerm2,
-ghostty, kitty (in non-CSIu mode), and xterm-262color. This means:
+`press` sends the same bytes as xterm and compatible terminals. This means:
 
 - `crossterm` apps see exactly the same `KeyEvent` they'd get from a
   real terminal.
 - `termion` and `ncurses` apps see the same byte stream.
-- The kitty keyboard protocol (CSI u) is **not** implemented in v0.1;
-  if your app requires it, file an issue.
+- Apps that enable application cursor keys (DECCKM) get `\x1bOA`-style
+  arrows.
+
+## The kitty keyboard protocol
+
+If the app turns on the [kitty keyboard
+protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), `press`
+switches to it automatically, honouring the flags the app asked for
+(including key releases). That is what makes `shift+enter`, `ctrl+enter`
+and `ctrl+shift+p` different from their plainer versions:
+
+```python
+await tui.wait_for_mode("kitty_keyboard")
+await tui.press("shift+enter")   # \x1b[13;2u
+```
+
+In an app that hasn't enabled it, those combinations send the same bytes
+as the plain key, as in a real terminal, and `tuiwright` warns once.
 
 ## When a keypress does nothing
 
 Three usual causes:
 
-1. **Wrong modifier combination.** Check with `encode_key("ctrl+s")`
-   to see the exact bytes sent.
+1. **Wrong modifier combination.** The recording lists every
+   byte sent, as lines with `"i"`.
 2. **Line discipline is eating it.** This shouldn't happen —
    `TuiSession.start` puts the PTY in raw mode — but if you're using
    the lower-level `PtyTransport` directly, set raw mode yourself.
 3. **The app debounces.** Rapid bursts of the same key may collapse
    into one event. Add `await tui.wait_for_stable(quiet_ms=80)`
    between presses.
-
-Next: [Mouse →](mouse.md)

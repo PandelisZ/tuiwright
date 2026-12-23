@@ -1,3 +1,7 @@
+---
+description: "Compare rendered images of the screen with agg and pixelmatch, and when that is worth it."
+---
+
 # PNG snapshots
 
 PNG snapshots render the live asciinema cast through
@@ -23,8 +27,7 @@ metric changes, anti-aliasing, ambiguous-width character rendering.
 ```python
 import pytest
 from syrupy.assertion import SnapshotAssertion
-from tuiwright import TuiSession
-from tuiwright._snapshot import PNGSnapshotExtension
+from tuiwright import PNGSnapshotExtension, TuiSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -56,14 +59,14 @@ sequenceDiagram
     participant agg
     Test->>TuiSession: tui.png()
     TuiSession->>Cast: live asciinema cast file
-    TuiSession->>agg: agg --theme asciinema --cols N --rows M cast.cast out.png
-    agg-->>TuiSession: out.png
-    TuiSession-->>Test: PNG bytes
+    TuiSession->>agg: agg --theme asciinema --cols N --rows M cast.cast out.gif
+    agg-->>TuiSession: animated GIF
+    TuiSession-->>Test: last frame as PNG
 ```
 
 Every session records to a `.cast` file (asciinema v2 format). When
-you call `tui.png()`, the framework invokes `agg` on the current cast
-to render the latest frame.
+you call `tui.png()`, `agg` renders the recording and tuiwright returns the
+last frame: the screen as it is now.
 
 ## Comparison
 
@@ -85,18 +88,9 @@ class TolerantPNG(PNGSnapshotExtension):
 
 ## On mismatch
 
-When the PNG doesn't match, the framework writes three files
-alongside the snapshot:
-
-```
-tests/__snapshots__/test_layout/
-├── test_layout_png.png             # the committed expected
-├── test_layout_png.actual.png      # what the test produced this run
-└── test_layout_png.diff.png        # pixel-level diff highlight
-```
-
-`.actual.png` and `.diff.png` are git-ignored by default. Open them in
-any image viewer to see exactly what changed.
+The test fails and the committed PNG stays as it was. To see the new image,
+write it to a file with `tui.png(out_path="new.png")`, or run with
+`--snapshot-update` and compare the two versions in your diff tool.
 
 ## When to use PNG
 
@@ -152,17 +146,5 @@ demo screenshots so they double as regression baselines.
   ```yaml
   - run: cargo install --git https://github.com/asciinema/agg
   ```
-- **Pin a font.** `agg` uses a bundled font by default; if you supply
-  `--font-family`, it must be the same across local and CI. Stick
-  with the default unless you have a strong reason.
-- **Save artifacts on failure.** Upload the `.actual.png` and
-  `.diff.png` so failures are diagnosable from the CI logs:
-  ```yaml
-  - uses: actions/upload-artifact@v4
-    if: failure()
-    with:
-      name: snapshot-diffs
-      path: tests/__snapshots__/**/*.{actual,diff}.png
-  ```
-
-Next: [Pytest fixtures →](../pytest/fixtures.md)
+- **Expect differences between machines.** Fonts and `agg` versions change
+  the pixels. Create the snapshots in the environment that checks them.

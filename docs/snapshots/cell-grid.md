@@ -1,4 +1,8 @@
-# Cell-grid snapshots
+---
+description: "Save the whole screen as a reviewable text file: format, updating, masking changing values, several per test."
+---
+
+# Screen snapshots
 
 Cell-grid snapshots freeze the rendered screen as a **text file** —
 diffable in a PR review, immune to font choice and OS rendering
@@ -7,19 +11,11 @@ differences. This is the workhorse regression strategy for `tuiwright`.
 ## Quick start
 
 ```python
-import pytest
-from syrupy.assertion import SnapshotAssertion
-from tuiwright import TuiSession
-from tuiwright._snapshot import ScreenSnapshotExtension
-
-pytestmark = pytest.mark.asyncio
-
-
-async def test_layout(tui: TuiSession, snapshot: SnapshotAssertion):
+async def test_layout(tui, screen_snapshot):
     await tui.start("myapp", cols=120, rows=30)
     await tui.wait_for_text("Ready")
     await tui.wait_for_stable(quiet_ms=200)
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+    assert tui.screen == screen_snapshot
 ```
 
 First run creates the snapshot:
@@ -97,8 +93,11 @@ Snapshots are diffable artifacts — keep them deterministic:
   after the last interaction.
 - **Mock variable state.** Version strings, timestamps, random IDs,
   hostnames — all of these will churn your snapshot unnecessarily.
-  Either stub them in the app via env vars (the app's job) or scope
-  the assertion to a region that excludes them.
+  Hide them with [`mask`](../concepts/screens.md#hiding-values-that-change):
+
+    ```python
+    assert tui.screen.mask(r"v\d+\.\d+\.\d+", regex=True) == screen_snapshot
+    ```
 
 ## Updating
 
@@ -111,8 +110,8 @@ pytest --snapshot-update
 # update just one test
 pytest tests/test_layout.py::test_thing --snapshot-update
 
-# review what would change without writing
-pytest --snapshot-warn-unused
+# see the full difference without updating
+pytest -vv tests/test_layout.py::test_thing
 ```
 
 Commit the updated snapshot file as part of the same PR that changes
@@ -140,18 +139,16 @@ syrupy's plain-text serializer — clean and minimal.
 Use the `name=` parameter to namespace several snapshots in one test:
 
 ```python
-async def test_workflow(tui, snapshot):
+async def test_workflow(tui, screen_snapshot):
     await tui.start("myapp")
     await tui.wait_for_text("Ready")
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension, name="initial")
+    assert tui.screen == screen_snapshot(name="initial")
 
     await tui.press("ctrl+p")
     await tui.wait_for_text("Settings")
     await tui.wait_for_stable(quiet_ms=150)
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension, name="settings_open")
+    assert tui.screen == screen_snapshot(name="settings_open")
 ```
 
-Files land as `test_workflow__initial.screen` and
-`test_workflow__settings_open.screen`.
-
-Next: [PNG snapshots →](png.md)
+Files land as `test_workflow[initial].screen` and
+`test_workflow[settings_open].screen`.

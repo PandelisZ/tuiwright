@@ -1,4 +1,8 @@
-# CI integration
+---
+description: "GitHub Actions and GitLab CI setup, recordings as artifacts, slow runners and parallel runs."
+---
+
+# Run in CI
 
 `tuiwright` tests run unchanged in CI as long as the runner has a
 sane PTY (`/dev/ptmx`) and your TUI binary's deps. macOS and Linux
@@ -11,7 +15,7 @@ A complete workflow that:
 - Tests on Ubuntu + macOS, Python 3.11 / 3.12 / 3.13
 - Installs `agg` for PNG snapshot tests
 - Runs a 5-iteration flake check
-- Uploads cast files and snapshot diffs on failure
+- Uploads recordings of failed tests
 
 ```yaml title=".github/workflows/test.yml"
 name: Tests
@@ -34,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
 
@@ -53,7 +57,7 @@ jobs:
       - name: Test (3 iterations for flake check)
         run: |
           for i in 1 2 3; do
-            uv run pytest --tui-timeout=15 --timeout=60 -v
+            uv run pytest --tui-timeout=15 --tui-trace-dir=traces -v
           done
 
       - name: Upload failure artifacts
@@ -62,9 +66,7 @@ jobs:
         with:
           name: failures-${{ matrix.os }}-py${{ matrix.python }}
           path: |
-            tests/__snapshots__/**/*.actual.*
-            tests/__snapshots__/**/*.diff.*
-            **/*.cast
+            traces/
 ```
 
 ## GitLab CI
@@ -78,12 +80,11 @@ test:
     - export PATH="$HOME/.local/bin:$PATH"
     - uv sync --group dev
   script:
-    - uv run pytest --tui-timeout=15 --timeout=60
+    - uv run pytest --tui-timeout=15 --tui-trace-dir=traces
   artifacts:
     when: on_failure
     paths:
-      - tests/__snapshots__/**/*.actual.*
-      - tests/__snapshots__/**/*.diff.*
+      - traces/
 ```
 
 ## Cold-start delays
@@ -98,7 +99,7 @@ Compensate:
 
 ```bash
 # in CI, bump timeouts
-pytest --tui-timeout=15 --timeout=60
+pytest --tui-timeout=15
 ```
 
 Or in your test code:
@@ -111,24 +112,9 @@ async def test_thing(tui):
 
 ## Saving cast files on failure
 
-The default `--tui-trace=retain-on-failure` keeps the asciinema cast
-file in the test's `tmp_path`. Configure pytest to keep `tmp_path`
-between runs, or copy them out:
-
-```yaml
-- name: Save casts
-  if: failure()
-  run: |
-    mkdir -p ci-traces
-    find /tmp -name '*.cast' -newer pyproject.toml -exec cp {} ci-traces/ \;
-  continue-on-error: true
-
-- uses: actions/upload-artifact@v4
-  if: failure()
-  with:
-    name: casts
-    path: ci-traces/
-```
+Recordings of failed tests are kept, by default in each test's `tmp_path`.
+`--tui-trace-dir=traces` collects them in one folder to upload, as in the
+workflow above.
 
 Open them locally with
 [asciinema-player](https://docs.asciinema.org/manual/player/), or
@@ -140,7 +126,7 @@ Both `uv` and `cargo install` have good caches that GitHub Actions
 supports natively:
 
 ```yaml
-- uses: astral-sh/setup-uv@v3
+- uses: astral-sh/setup-uv@v6
   with:
     enable-cache: true
 
@@ -170,16 +156,14 @@ Pin every variable that affects rendering:
 
 ```python
 @pytest.mark.tui(cols=120, rows=30)
-async def test_layout(tui, snapshot):
+async def test_layout(tui, screen_snapshot):
     await tui.start("myapp", env={
-        "TERM": "xterm-256color",
         "LANG": "C.UTF-8",
         "TZ": "UTC",
     })
     ...
 ```
 
-Without these, snapshots may differ between platforms due to locale,
-timezone, or terminal-capability differences.
-
-Next: [Use with AI agents →](ai-agents.md)
+Without these, snapshots may differ between platforms. `TERM` and the other
+terminal variables are already
+[the same everywhere](../concepts/sessions.md#common-environment-knobs).

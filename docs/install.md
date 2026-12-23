@@ -1,3 +1,7 @@
+---
+description: "Requirements, installation with uv, pip or Poetry, and the optional agg tool for PNG snapshots."
+---
+
 # Install
 
 ## Requirements
@@ -28,8 +32,13 @@
     poetry add --group dev tuiwright
     ```
 
-That's it. `tuiwright` ships as a pytest plugin via entry points — there
-is no `conftest.py` boilerplate to add.
+pytest finds the plugin by itself; there is nothing to add to `conftest.py`.
+Tests are async functions, so turn on asyncio mode in `pyproject.toml`:
+
+```toml
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+```
 
 Verify the install:
 
@@ -39,9 +48,9 @@ python -c "import tuiwright; print(tuiwright.__version__)"
 
 ## Install `agg` (optional, for PNG snapshots)
 
-[`agg`](https://github.com/asciinema/agg) is the asciinema GIF/PNG
-generator. `tuiwright` shells out to it when you call `tui.png()` or
-compare against a [PNG snapshot](snapshots/png.md).
+[`agg`](https://github.com/asciinema/agg) renders terminal recordings as
+images. `tuiwright` runs it when you call `tui.png()` or compare against a
+[PNG snapshot](snapshots/png.md).
 
 === "Homebrew (macOS)"
 
@@ -66,20 +75,16 @@ missing.
 | Package | Why |
 |---|---|
 | `ptyprocess` | The PTY transport layer |
-| `pyte` | Pure-Python VT102 emulator |
+| `pyte`, `wcwidth` | Terminal emulator and character widths |
 | `pytest` + `pytest-asyncio` | Test runner integration |
 | `syrupy` | Snapshot infrastructure |
 | `pillow`, `pixelmatch` | PNG comparison |
 
-All are pure-Python — no native compilation step.
+None of them needs a compiler: Pillow installs as a prebuilt package.
 
 ## Editor support
 
-The package ships with `py.typed`, so:
-
-- VS Code (with Pylance / Pyright) gets full IntelliSense
-- PyCharm gets type hints in tooltips and autocomplete
-- mypy and pyright treat it as a typed package
+The package ships with `py.typed`, so editors and type checkers see full types for the fixtures and API.
 
 ## Troubleshooting
 
@@ -100,5 +105,3 @@ The package ships with `py.typed`, so:
     CI runners are slower than your laptop, especially the first
     cold-start. Bump the default timeout with `--tui-timeout=15` or set
     it per-test with `@pytest.mark.tui(timeout=15)`.
-
-Next: [Quickstart →](quickstart.md)

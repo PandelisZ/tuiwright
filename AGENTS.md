@@ -23,7 +23,9 @@ src/tuiwright/
 ├── session.py            # TuiSession — main async API
 ├── screen.py             # Screen, Region, Cell, Color, Cursor
 ├── _pty.py               # ptyprocess wrapper + raw-mode line discipline
-├── _emulator.py          # pyte + DEC private-mode tracking
+├── _sequences.py         # escape-sequence tokenizer in front of pyte
+├── _emulator.py          # pyte + modes, alt screen, query replies
+├── _env.py               # the child's environment
 ├── _input.py             # key / mouse / paste / focus encoders
 ├── _trace/recorder.py    # asciinema cast v2 writer
 ├── _snapshot/cells.py    # syrupy extension for Screen
@@ -38,6 +40,8 @@ tests/
 └── test_snapshots.py     # cell-grid round-trip
 examples/gode/            # real-world test suite (skipped without GODE_BIN)
 docs/                     # MkDocs Material site -> pandelisz.github.io/tuiwright
+overrides/                # the site's front page and page template
+scripts/docs/             # runs the front page demo; writes llms.txt and Markdown pages
 .agents/skills/           # vendor-neutral agent skills
 .claude/skills/           # Claude-specific copies (identical content)
 ```
@@ -46,15 +50,14 @@ docs/                     # MkDocs Material site -> pandelisz.github.io/tuiwrigh
 
 ```bash
 uv sync --all-extras --group dev
-uv run pytest               # ~5 s, 84 tests
+uv run pytest               # ~13 s, ~300 tests
 ```
 
 For docs:
 
 ```bash
-uv sync --group docs
-uv run mkdocs serve         # localhost:8000
-uv run mkdocs build --strict
+uv run --group docs mkdocs serve         # localhost:8000
+uv run --group docs mkdocs build --strict
 ```
 
 For PNG snapshot regression: `brew install agg` or
@@ -126,7 +129,7 @@ Mirror existing `wait_for_*`: take `timeout=`, default to
 | `wait_for_text` times out but the text is on screen | Region captured stale | Pass `region=tui.region(…)` to `wait_for_text` so it re-resolves on every poll |
 | Rapid keypresses dropped | App debounces or processes one event per render tick | `await tui.wait_for_stable(quiet_ms=80)` between presses |
 | Ctrl-S does nothing | Slave PTY line discipline = XOFF | Raw mode is enabled in `_pty.spawn`; bypass = your problem |
-| Mouse click ignored | App hasn't enabled mouse tracking | Wait for it: `await tui.wait_for_predicate(lambda _: tui._emu.is_mouse_tracking(), …)` |
+| Mouse click ignored | App hasn't enabled mouse tracking | Wait for it: `await tui.wait_for_mode("mouse")` |
 | Snapshot diffs on whitespace | `Screen.row()` strips trailing spaces; `row_padded()` doesn't | Use `row()` for content checks, `row_padded()` for layout |
 
 ## Skills available
@@ -140,10 +143,11 @@ Three skills bundled at `.agents/skills/` (and mirrored at
 - **tuiwright-debug** — diagnose flaky / hanging / mysterious
   failures
 
-Each is a single `SKILL.md` with YAML front-matter listing trigger
-descriptions. Read them once for the "spirit" of the framework — even
-when writing tests by hand they encode the patterns that work the
-first time.
+People install these in their own projects with
+`npx skills add PandelisZ/tuiwright`, so they must not refer to files in this
+repo. `tuiwright-test` contains the whole API as a cheat sheet: update it when
+the API changes. `tests/test_docs.py` checks that both copies match and that
+the methods they mention exist.
 
 ## Documentation
 
@@ -151,21 +155,28 @@ User-facing docs live at https://pandelisz.github.io/tuiwright/ and
 under `docs/`. The site is built with MkDocs Material and deploys via
 `.github/workflows/docs.yml` on push to master.
 
+- Every page needs a `description` in its front matter. It appears in search
+  results and in `llms.txt`.
+- The screens, error, diff and generated test on the front page come from
+  running `scripts/docs/demo.py` during the build. Don't edit them by hand.
+
 Reference pages worth knowing about:
 
 - [Architecture](https://pandelisz.github.io/tuiwright/concepts/architecture/) — the six layers
-- [Waiting (no sleep!)](https://pandelisz.github.io/tuiwright/concepts/waiting/) — wait primitive semantics
-- [Writing good tests](https://pandelisz.github.io/tuiwright/guides/writing-tests/) — patterns that scale
-- [Debugging flakes](https://pandelisz.github.io/tuiwright/guides/debugging/) — triage by symptom
+- [Wait for the app](https://pandelisz.github.io/tuiwright/concepts/waiting/) — wait primitive semantics
+- [Write good tests](https://pandelisz.github.io/tuiwright/guides/writing-tests/) — patterns that scale
+- [Debug a failing test](https://pandelisz.github.io/tuiwright/guides/debugging/) — triage by symptom
 
 ## Release process
 
+1. Set the version in `pyproject.toml` and `src/tuiwright/__init__.py`, run
+   `uv lock`, and date its section in `CHANGELOG.md`. Start the section with a
+   short summary: the docs front page shows it.
+2. Push to `master` and wait for CI to pass. The docs deploy by themselves.
+3. Publish exactly that commit:
+
 ```bash
-# 1. bump version in pyproject.toml + src/tuiwright/__init__.py
-# 2. update CHANGELOG.md
-uv build
-uv publish              # requires PyPI token
-git tag v0.X.Y
-git push --tags
-gh release create v0.X.Y dist/*.whl dist/*.tar.gz --notes-file CHANGELOG.md
+rm -rf dist && uv build && uv publish          # token in UV_PUBLISH_TOKEN
+git tag v0.X.Y && git push origin v0.X.Y
+gh release create v0.X.Y dist/* --title v0.X.Y --notes-file <that changelog section>
 ```

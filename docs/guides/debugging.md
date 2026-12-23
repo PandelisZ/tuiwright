@@ -1,19 +1,26 @@
-# Debugging flakes
+---
+description: "Find the cause of a flaky, hanging or failing test, starting from the symptom."
+---
 
-A flaky `tuiwright` test almost always falls into one of five
-buckets. Triage in this order.
+# Debug a failing test
+
+Start with the screen in the failure report. It usually shows the cause.
+If not, find your symptom below.
 
 ## 1. Read the screen dump
 
-Every `TuiTimeoutError` includes the **full last screen**:
+Every failed test reports the command, whether the app was still running,
+the **full last screen**, and a recording:
 
 ```
 TuiTimeoutError: timed out after 5.0s waiting for text 'Saved'.
+command: myapp notes.txt (running)
+terminal: 80x24, modes [1000, 1006, 1049, 2004]
+cast: /tmp/pytest-of-you/pytest-3/test_save0/session-3de479067009.cast
 --- last screen ---
-gode  gemini/gemini-3.1-pro-preview-customtools high                                                                          idle
-
-No transcript yet. Ask gode to inspect, edit, or run something.
-... (full screen) ...
+╭ Overwrite notes.txt? ────╮
+│  Yes      No             │
+╰──────────────────────────╯
 --- end ---
 ```
 
@@ -29,7 +36,8 @@ Read it before doing anything else. The answer is usually visible:
 | Symptom | Most likely cause | Section |
 |---|---|---|
 | Text is on screen, but `wait_for_text` still times out | Region was stale | §A |
-| Text doesn't appear in the dump either | App never rendered it | §B |
+| Text isn't in the report either | App never drew it | §B |
+| `TuiExitedError` | The app quit or crashed; read the exit code | §B |
 | Passes once, fails next run | Race condition | §C |
 | Input has no effect | DEC mode not enabled, or rapid burst | §D |
 | Snapshot diffs without code changes | Cursor / mode flap | §E |
@@ -52,7 +60,7 @@ the *current* screen on every poll. Always pass regions in that way:
 
 ```python
 # GOOD
-await tui.wait_for_text("done", region=tui.region(title="Logs"))
+await tui.wait_for_text("done", region="Logs")
 ```
 
 ## §B — Text really isn't there
@@ -80,7 +88,7 @@ asyncio.run(main())
 Common causes:
 
 - Missing env var (API key, config flag) — the app silently degrades
-- App crashed at startup — check `s.alive` after each second
+- App crashed at startup — `s.exit_code` is no longer `None`
 - Text uses Unicode that doesn't appear in `screen.text` — check
   individual cells: `s.screen.cells[row][col].char`
 - App is waiting for stdin you haven't provided
@@ -117,31 +125,28 @@ assert "Models" in tui.screen.text
 Triage in a debug script:
 
 ```python
-print("mouse on:", tui._emu.is_mouse_tracking())
-print("paste on:", tui._emu.is_bracketed_paste())
-print("focus on:", tui._emu.is_focus_events())
-print("DEC modes:", sorted(tui._emu.private_modes))
+print("mouse on:", tui.mode_enabled("mouse"))
+print("paste on:", tui.mode_enabled("paste"))
+print("focus on:", tui.mode_enabled("focus"))
+print("DEC modes:", sorted(tui.screen.modes))
 ```
 
 If the relevant mode is **off**, the app hasn't enabled it yet. Wait:
 
 ```python
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_mouse_tracking(),
-    timeout=3,
-    description="mouse tracking",
-)
+await tui.wait_for_mode("mouse")
 ```
 
 If the mode is on but input still has no effect, the app probably
-debounces — many widgets process one event per render tick. Add a
-stable wait between rapid presses:
+handles one event per frame. Leave a gap between presses:
 
 ```python
-for _ in range(5):
-    await tui.press("down")
-    await tui.wait_for_stable(quiet_ms=50)
+await tui.press("down", times=5, delay=0.02)
 ```
+
+If `shift+enter` or `ctrl+enter` acts like plain Enter, the app hasn't enabled
+the [kitty keyboard protocol](../input/keys.md#the-kitty-keyboard-protocol);
+a real terminal couldn't tell them apart either.
 
 Special characters worth knowing about:
 
@@ -162,8 +167,9 @@ Cell-grid snapshots compare cursor position, mode set, and cell attrs
 2. **A DEC mode toggling on/off.** Make sure mode-setting completes
    before the snapshot.
 3. **Variable text in the render.** Version numbers, timestamps,
-   working directory, model names. Either stub them via env vars or
-   snapshot a region that excludes them.
+   working directory, model names. Hide them with
+   [`screen.mask`](../concepts/screens.md#hiding-values-that-change), or make
+   the app print fixed values.
 
 ## Repeat to confirm
 
@@ -186,6 +192,4 @@ done | grep -c FAIL
 3. Add `RUST_BACKTRACE=1` (or your runtime's equivalent) to `env=` so
    crashes show up clearly.
 4. Open an issue with the cast file — they're plain JSON, small, and
-   100% reproduce-able locally.
-
-Next: [CI integration →](ci.md)
+   replay locally.

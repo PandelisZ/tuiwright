@@ -1,5 +1,5 @@
 site_name: tuiwright
-site_description: Playwright-style end-to-end testing for terminal UI applications.
+site_description: End-to-end tests for terminal apps. tuiwright runs your real program in a real terminal session and checks what is on the screen.
 site_url: https://pandelisz.github.io/tuiwright/
 repo_url: https://github.com/PandelisZ/tuiwright
 repo_name: PandelisZ/tuiwright
@@ -7,26 +7,27 @@ edit_uri: edit/master/docs/
 
 theme:
   name: material
+  custom_dir: overrides
   language: en
+  favicon: assets/favicon.svg
+  font:
+    text: Schibsted Grotesk
+    code: IBM Plex Mono
   palette:
-    - media: "(prefers-color-scheme)"
-      toggle:
-        icon: material/brightness-auto
-        name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: deep purple
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-7
+        icon: material/weather-night
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: deep purple
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/brightness-4
-        name: Switch to system preference
+        icon: material/weather-sunny
+        name: Switch to light mode
   features:
     - navigation.instant
     - navigation.tracking
@@ -44,6 +45,7 @@ theme:
     - content.tooltips
     - toc.follow
   icon:
+    logo: material/console-line
     repo: fontawesome/brands/github
     edit: material/pencil
     view: material/eye
@@ -55,6 +57,22 @@ extra:
     - icon: fontawesome/brands/python
       link: https://pypi.org/project/tuiwright/
 
+extra_css:
+  - assets/site.css
+
+extra_javascript:
+  - assets/site.js
+
+hooks:
+  - scripts/docs/hooks.py
+
+watch:
+  - src
+  - scripts/docs
+  - overrides
+  - .agents/skills
+  - CHANGELOG.md
+
 plugins:
   - search
   - mkdocstrings:
@@ -63,7 +81,8 @@ plugins:
           paths: [src]
           options:
             docstring_style: google
-            show_source: true
+            show_source: false
+            show_if_no_docstring: true
             show_signature_annotations: true
             separate_signature: true
             line_length: 80
@@ -73,7 +92,7 @@ plugins:
             show_root_full_path: false
             show_symbol_type_heading: true
             show_symbol_type_toc: true
-            filters: ["!^_"]
+            filters: ["!^_", "!^from_"]
 
 markdown_extensions:
   - abbr
@@ -102,7 +121,11 @@ markdown_extensions:
   - pymdownx.snippets:
       check_paths: true
       base_path: [docs, .]
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.tasklist:
@@ -114,29 +137,27 @@ nav:
   - Get started:
       - Install: install.md
       - Quickstart: quickstart.md
-      - Hello, TUI: hello-tui.md
+      - "Tutorial: build and test an app": hello-tui.md
       - Record a test: recording.md
-  - Concepts:
-      - Architecture: concepts/architecture.md
+  - Guides:
+      - Write good tests: guides/writing-tests.md
+      - Wait for the app: concepts/waiting.md
+      - Debug a failing test: guides/debugging.md
+      - Run in CI: guides/ci.md
+      - Screen snapshots: snapshots/cell-grid.md
+      - PNG snapshots: snapshots/png.md
+  - Coding agents:
+      - Set up your agent: guides/ai-agents.md
+  - Reference:
       - Sessions: concepts/sessions.md
-      - Screens & regions: concepts/screens.md
-      - Waiting (no sleep!): concepts/waiting.md
-  - Input:
+      - Screens and regions: concepts/screens.md
       - Keys: input/keys.md
       - Mouse: input/mouse.md
       - Paste: input/paste.md
-      - Resize & focus: input/resize-focus.md
-  - Snapshots:
-      - Cell-grid: snapshots/cell-grid.md
-      - PNG (pixel): snapshots/png.md
-  - Pytest integration:
+      - Resize and focus: input/resize-focus.md
       - Fixtures: pytest/fixtures.md
-      - Marker: pytest/marker.md
-      - CLI flags: pytest/cli.md
-  - Guides:
-      - Writing good tests: guides/writing-tests.md
-      - Debugging flakes: guides/debugging.md
-      - CI integration: guides/ci.md
-      - Use with AI agents: guides/ai-agents.md
-  - API reference: api.md
+      - Test marker: pytest/marker.md
+      - Command-line flags: pytest/cli.md
+      - Python API: api.md
+      - Architecture: concepts/architecture.md
   - Changelog: changelog.md

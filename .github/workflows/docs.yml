@@ -6,6 +6,10 @@ on:
     paths:
       - docs/**
       - mkdocs.yml
+      - overrides/**
+      - scripts/docs/**
+      - .agents/skills/**
+      - uv.lock
       - src/**
       - README.md
       - CHANGELOG.md

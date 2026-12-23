@@ -1,4 +1,8 @@
-# CLI flags
+---
+description: "pytest options added by tuiwright: recordings, terminal size and timeouts."
+---
+
+# Command-line flags
 
 `tuiwright` adds these flags to pytest's CLI. Inspect with
 `pytest --help` (look for the "tuiwright" group).
@@ -51,8 +55,7 @@ pytest --tui-cols=120 --tui-rows=40
 
 Default: 5.0.
 
-Default timeout for every `wait_for_text`, `wait_for_predicate`, and
-`wait_for_stable`. Per-test overrides via the marker take precedence:
+Default timeout for every `wait_for_*` method. Per-test overrides via the marker take precedence:
 
 ```bash
 pytest --tui-timeout=10            # bump globally
@@ -79,8 +82,8 @@ Useful ones for `tuiwright` tests:
 | `-x` | Stop on first failure |
 | `-v` / `-vv` | Show test names / show snapshot diffs verbatim |
 | `-k EXPR` | Run tests matching keyword expression |
-| `--timeout=N` | Per-test hard timeout (separate from `--tui-timeout`) |
-| `--tb=short` | One-line tracebacks |
+| `--timeout=N` | Hard limit per test; needs the `pytest-timeout` package |
+| `--tb=short` | Shorter tracebacks |
 | `--pdb` | Drop into debugger on failure |
 
 ## Examples
@@ -99,10 +102,8 @@ pytest tests/test_layout.py -k startup --snapshot-update
 pytest --tui-trace=on --tui-trace-dir=./traces
 
 # CI run with margin for slow runners
-pytest --tui-timeout=15 --timeout=30 -v
+pytest --tui-timeout=15 --tui-trace-dir=./traces -v
 
 # Reproduce a CI failure locally with the same flags
 pytest --tui-cols=120 --tui-rows=40 -k name_of_failing_test
 ```
-
-Next: [Writing good tests →](../guides/writing-tests.md)

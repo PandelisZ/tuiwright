@@ -1,113 +1,143 @@
 ---
 name: tuiwright-test
-description: Scaffold a new tuiwright end-to-end test for a TUI binary. Use when the user asks to write, add, or stub an E2E test for a terminal application (e.g. "write a test for the help screen", "add a tuiwright test for the new command palette"). Produces a deterministic, snapshot-aware test that uses wait_for_* primitives — never asyncio.sleep.
+description: Write end-to-end tests for a terminal app (TUI or interactive CLI) with tuiwright. Use when the user asks to write, add or stub an E2E, UI or snapshot test for a terminal application, for example "test the help screen" or "add a test for the command palette". Covers looking at the app first, the test template, waits, mouse, snapshots and the full API.
 ---
 
 # Writing a tuiwright test
 
-You are scaffolding a new end-to-end TUI test using the tuiwright framework.
+tuiwright runs the real binary in a pseudo-terminal, sends real key and
+mouse bytes, and checks the rendered screen from an async pytest test.
+This skill describes version 0.3 or later. Check with
+`uv run python -c "import tuiwright; print(tuiwright.__version__)"`; install
+with `uv add --dev tuiwright`.
 
-## Before you write code
+## 1. Look at the app before writing the test
 
-Confirm in one sentence:
+Don't guess what the screen says. Run the app and print it:
 
-1. **What binary is under test?** (path, argv, env vars it needs)
-2. **What user flow are you testing?** (one sentence; the test name)
-3. **What's the assertion?** (text appears, region content, snapshot
-   matches, app stays alive after action)
-
-If any of these are unclear, ask the user once before writing.
-
-## Test template
-
-```python
-import pytest
-
+```bash
+uv run python - <<'PY'
+import asyncio
 from tuiwright import TuiSession
 
-pytestmark = pytest.mark.asyncio
+async def main():
+    async with TuiSession() as tui:
+        await tui.start(["path/to/app"], cols=100, rows=30)
+        await tui.wait_for_stable(quiet_ms=300)
+        print(tui.screen.text)
+        print("modes:", sorted(tui.screen.modes), "kitty:", tui.mode_enabled("kitty_keyboard"))
 
+        await tui.press("?")                    # the step you want to test
+        before = tui.screen
+        await tui.wait_for_stable(quiet_ms=300)
+        print(before.diff(tui.screen) or tui.screen.text)
 
-async def test_<user_flow>(
-    tui: TuiSession, gode_bin: str, gode_env: dict[str, str]
-) -> None:
-    await tui.start([gode_bin], env=gode_env, cols=140, rows=44)
-    # Wait for a UI signal that startup is complete. Pick the LAST
-    # thing that paints — usually a footer, status, or composer label.
-    await tui.wait_for_text("<startup marker>", timeout=12)
-    await tui.wait_for_stable(quiet_ms=150)
-
-    # Drive the flow.
-    await tui.press("ctrl+p")        # or .type(...), .click(row, col), etc.
-    await tui.wait_for_text("<post-action marker>", timeout=3)
-
-    # Assert.
-    assert "<expected substring>" in tui.screen.text
-    # or, for layout regression:
-    # from tuiwright._snapshot import ScreenSnapshotExtension
-    # assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+asyncio.run(main())
+PY
 ```
 
-## Rules of thumb
+Use the text you see for waits: labels and headings, not versions, clocks
+or ids. If the app never settles, pass `region="Box title"` to
+`wait_for_stable`, or replace it with `wait_for_text`.
 
-- **Never `asyncio.sleep` for state.** Use `wait_for_text`,
-  `wait_for_predicate`, or `wait_for_stable`. Sleeping makes tests
-  slow on healthy machines and flaky on slow ones.
-- **`wait_for_text` first, assert second.** If you `assert "foo" in
-  tui.screen.text` without a preceding wait, you're racing the render.
-- **Pick stable text.** Avoid version numbers, timestamps, random IDs.
-  Use UI strings that ship in the source (labels, headers).
-- **Between rapid input bursts**, add a `wait_for_stable(quiet_ms=80)`.
-  Many TUIs process one event per render tick.
-- **Snapshot tests need stable layout.** Use the same `cols` and `rows`
-  every time. Pin them in the test, don't rely on terminal defaults.
+## 2. Write the test
 
-## When the user wants a snapshot test
+Reuse fixtures from the project's `conftest.py` (binary path, environment)
+if there are any.
 
 ```python
-from syrupy.assertion import SnapshotAssertion
-from tuiwright._snapshot import ScreenSnapshotExtension
+async def test_new_task_appears_in_the_list(tui):
+    await tui.start(["path/to/app"], cols=100, rows=30)
+    await tui.wait_for_text("n new")                  # the last thing drawn at startup
 
-async def test_<thing>_layout(
-    tui: TuiSession,
-    gode_bin: str,
-    gode_env: dict[str, str],
-    snapshot: SnapshotAssertion,
-) -> None:
-    await tui.start([gode_bin], env=gode_env, cols=120, rows=30)
-    await tui.wait_for_text("<startup marker>")
+    await tui.press("n")
+    await tui.wait_for_text("Title", region="New task")
+    await tui.type("Buy milk")
+    await tui.press("enter")
+
+    await tui.wait_for_text_gone("New task")
+    await tui.wait_for_text("Buy milk", region="Tasks")
+```
+
+This needs `asyncio_mode = "auto"` under `[tool.pytest.ini_options]`.
+Without it, put `pytestmark = pytest.mark.asyncio` at the top of the file.
+
+## Rules
+
+1. **Never `asyncio.sleep` to wait for the app.** Every action is followed by
+   a wait for its visible effect.
+2. **A wait is an assertion.** `await tui.wait_for_text("Saved")` fails with
+   the whole screen in the error. Don't follow it with
+   `assert "Saved" in tui.screen.text`.
+3. **Scope to a box** with `region="Title"` when the text could match
+   elsewhere. The box doesn't have to exist yet.
+4. **Closing something?** Wait for it to appear first, then use
+   `wait_for_text_gone`. Text that was never there also counts as gone.
+5. **Before mouse input**, `await tui.wait_for_mode("mouse")`. Prefer
+   `click_text("Save")` to coordinates.
+6. **Keep the user's environment out.** Pass `inherit_env=False` and a
+   temporary `HOME` or `cwd` if the app reads config or credentials.
+7. **Pin `cols` and `rows`** in every snapshot test.
+
+## API
+
+All methods on `tui` are async unless marked as a property or "sync".
+Positions are `(row, col)` from 0. `timeout` is in seconds, 5 by default.
+
+| Start and stop | |
+|---|---|
+| `start(cmd, env=, inherit_env=True, cwd=, cols=80, rows=24)` | `cmd` is a list or a shell-style string. An `env` value of `None` removes that variable. |
+| `wait_for_exit(timeout=)` | Returns the exit code, `-N` if signal N killed it |
+| `alive`, `exit_code` | Properties |
+
+| Input | |
+|---|---|
+| `press("ctrl+s", times=1, delay=0)` | `enter` `escape` `tab` `shift+tab` `backspace` `up` `pagedown` `f1`-`f20` `alt+x` |
+| `type("text", delay=0)`, `paste("a\nb")` | `paste` is one bracketed paste if the app supports it |
+| `click_text("Save", nth=0, region=, button="left", timeout=)` | Waits for the text, then clicks it |
+| `click(row, col)`, `double_click(row, col)`, `hover(row, col)` | `button=` for clicks, `modifiers=("ctrl",)` for all |
+| `drag(from_row, from_col, to_row, to_col)` | |
+| `scroll(row, col, direction="down", lines=1)` | `up` `down` `left` `right` |
+| `resize(cols, rows)`, `focus(in_=True)` | |
+
+| Waits | |
+|---|---|
+| `wait_for_text(needle, region=, regex=False, timeout=)` | Returns the `re.Match` |
+| `wait_for_text_gone(needle, region=, regex=False, timeout=)` | |
+| `wait_for_mode("mouse", "paste")` | `mouse` `hover` `paste` `focus` `alt_screen` `app_cursor` `kitty_keyboard` |
+| `wait_for_stable(quiet_ms=50, region=, timeout=)` | Nothing visible changed for that long |
+| `wait_for_predicate(lambda screen: ..., description="...", timeout=)` | Anything else |
+
+| State | |
+|---|---|
+| `screen` | Property: an immutable `Screen`. Re-read it after every wait. |
+| `screen.text`, `screen.row(0)`, `screen.find("x")`, `screen.contains("x")` | `find` returns positions you can click |
+| `screen.cell(row, col)` | `.char .fg .bg .bold .italic .underline .reverse` |
+| `screen.mask(r"\d+ms", regex=True)` | A copy with the matches hidden, for snapshots |
+| `screen.diff(later_screen)` | The rows that changed, as text |
+| `region(title="Logs")` or `region(rows=(0, 1), cols=(0, 80))` | Sync. Has `text`, `row`, `find`, `contains`, `cell`. |
+| `title`, `clipboard`, `bell_count`, `osc(9)` | What the app sent outside the grid |
+
+## Snapshots
+
+Use one for a layout that should not change, not as the only check of a flow.
+
+```python
+async def test_settings_layout(tui, screen_snapshot):
+    await tui.start(["path/to/app"], cols=100, rows=30)
+    await tui.press("ctrl+p")
+    await tui.wait_for_text("Theme", region="Settings")
     await tui.wait_for_stable(quiet_ms=200)
-    assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+    assert tui.screen.mask(r"v\d+\.\d+\.\d+", regex=True) == screen_snapshot
 ```
 
-Run with `--snapshot-update` the first time to create the file. Commit
-the `.screen` file alongside the test — reviewers can read the ASCII
-frame.
+Create the file with `uv run pytest path/to/test.py --snapshot-update`, read
+it to check that it shows what you expect, and commit it.
 
-## When the user wants mouse, paste, or focus
+## Before you report it done
 
-These need the app to enable the corresponding DEC mode first. Wait
-for it explicitly:
+- Run the new test five times: `for i in 1 2 3 4 5; do uv run pytest path/to/test.py -q || break; done`
+- Break the expectation once and confirm that the test fails.
+- If it's flaky or hangs, use the `tuiwright-debug` skill.
 
-```python
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_mouse_tracking(),  # type: ignore[attr-defined]
-    timeout=3,
-    description="mouse tracking enabled",
-)
-await tui.click(row=10, col=20)
-```
-
-Without the wait, you'll get a one-time warning and the input will be
-ignored by the app.
-
-## Confirmation checklist before reporting done
-
-- [ ] Test uses `async def` (no `@pytest.mark.asyncio` decorator
-      needed when the project is in `asyncio_mode = "auto"`)
-- [ ] No bare `asyncio.sleep` for state
-- [ ] Every `await tui.<action>` is followed by a `wait_for_*` or
-      `wait_for_stable` before assertions
-- [ ] Cols/rows are pinned for any snapshot test
-- [ ] The test runs (`uv run pytest path/to/test_x.py -v`) and passes
-      twice in a row (flake check)
+Full documentation for agents: https://pandelisz.github.io/tuiwright/llms.txt

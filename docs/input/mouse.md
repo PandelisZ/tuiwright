@@ -1,3 +1,7 @@
+---
+description: "click_text, click, drag, scroll and hover, and waiting for mouse support."
+---
+
 # Mouse
 
 All mouse input uses SGR 1006 encoding — the modern default that
@@ -14,11 +18,7 @@ startup, but startup takes a moment. Wait for it:
 ```python
 await tui.start("myapp")
 await tui.wait_for_text("Ready")
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_mouse_tracking(),
-    timeout=2,
-    description="mouse tracking enabled",
-)
+await tui.wait_for_mode("mouse")
 await tui.click(row=10, col=20)
 ```
 
@@ -64,8 +64,8 @@ await tui.scroll(row=10, col=20, direction="down")
 await tui.scroll(row=10, col=20, direction="up", lines=3)
 ```
 
-Sends `lines` wheel events at the given position. Wheel buttons are
-encoded as 64 (up) and 65 (down) per the SGR 1006 spec.
+Sends `lines` wheel events at the given position. `direction` is `"up"`,
+`"down"`, `"left"` or `"right"`.
 
 ## Hover (motion without button)
 
@@ -77,12 +77,12 @@ await tui.hover(row=5, col=10)
 ```
 
 If the app is only in mode 1002 (button-event mouse), hover events
-are not sent by the protocol — but apps that opt into 1003 see them
-as `MouseEventKind::Moved`.
+are not sent by a real terminal, so `tuiwright` warns — but apps that
+opt into 1003 see them as `MouseEventKind::Moved`.
 
 ## Modifier keys with mouse
 
-Pass a tuple of modifier names to `click`:
+Pass a tuple of modifier names to any mouse method:
 
 ```python
 await tui.click(row=5, col=10, modifiers=("ctrl",))
@@ -104,9 +104,12 @@ The framework OR-s them into the button code before sending.
 ### Click on a specific cell that contains text
 
 ```python
-pos = tui.screen.find("Settings")[0]
-await tui.click(row=pos.row, col=pos.col)
+await tui.click_text("Settings")
+await tui.click_text("Delete", nth=2, region="Files", button="right")
 ```
+
+`click_text` waits for the text, clicks its first cell and returns the
+position. `region` is a `Region` or a box title.
 
 ### Click inside a titled region
 
@@ -143,7 +146,7 @@ tracking) raises instead of warning:
 @pytest.mark.tui(strict_mouse=True)
 async def test_clicks(tui):
     await tui.start("myapp")
-    # forgot to wait_for_predicate...
+    # forgot: await tui.wait_for_mode("mouse")
     await tui.click(row=5, col=5)
     # RuntimeError: mouse input sent but the app has not enabled mouse tracking
 ```
@@ -158,5 +161,3 @@ async def test_clicks(tui):
 
 The framework adds 1 to row/col internally before encoding. You
 should always pass 0-based coordinates from tests.
-
-Next: [Paste →](paste.md)

@@ -1,151 +1,133 @@
 ---
 name: tuiwright-debug
-description: Diagnose flaky, hanging, or mysteriously failing tuiwright tests. Use when a test fails intermittently, times out, or shows a screen state the user didn't expect — covers the most common causes (race conditions in waits, DEC mode timing, PTY mangling, snapshot churn) and how to narrow each down.
+description: Find out why a tuiwright test is flaky, hanging or failing. Use when a terminal UI test fails intermittently, times out, ignores input, shows an unexpected screen, or has a snapshot that keeps changing.
 ---
 
 # Debugging a tuiwright test
 
-You are diagnosing why a tuiwright-driven test is misbehaving. Work
-top-down: the most common issues are timing-related, not bugs in the
-framework or the app.
-
-## 1. Reproduce deterministically
+## 1. Read the failure
 
 ```bash
-uv run pytest tests/test_x.py::test_thing -v --timeout=15
+uv run pytest tests/test_x.py::test_thing -v
 ```
 
-The failure dump includes the **full last screen** — read it first.
-Often the answer is right there: a modal you didn't expect, a status
-line that says "loading", text that's been truncated.
+The report has the app's state, its last screen and a recording. Usually the
+screen shows the cause: a dialog nobody closed, a loading message, an error,
+or slightly different wording.
 
-## 2. Classify the failure
-
-| Symptom | Most likely cause | Section |
+| What you see | Cause | Go to |
 |---|---|---|
-| `TuiTimeoutError: timed out waiting for text 'X'` and screen shows 'X' | Region snapshot stale, or text in a different region | §A |
-| `TuiTimeoutError` and screen does NOT show 'X' | App hasn't rendered yet, or won't | §B |
-| Test passes once, fails next run | Race / timing | §C |
-| Input has no effect | DEC mode not enabled, or PTY line-discipline mangled it | §D |
-| Snapshot diff on unchanged code | Cursor position changed, mode flag changed, env var leaked | §E |
+| `TuiExitedError` | The app quit or crashed | A |
+| Timeout, and the text is **not** on the screen | It was never drawn, or the wording differs | B |
+| Timeout, but the text **is** on the screen | It is outside the `region`, or split across lines | C |
+| Fails only sometimes | A missing wait | D |
+| Input has no effect | The app wasn't ready, or can't tell the key apart | E |
+| `wait_for_stable` times out | Something on screen keeps changing | F |
+| A snapshot changes between runs | Variable text, cursor or timing | G |
 
-## §A — Wait completes but assertion sees stale state
+## A. The app exited
 
-Happens when the user grabbed `region = tui.region(...)` before
-the screen finished rendering and then passed it back to
-`wait_for_text`. `wait_for_text(region=...)` re-resolves bounds from
-the *current* screen on every poll, but if the user stored
-`region.text` directly somewhere, that's frozen.
+Read the exit code in the report. A negative number is a signal: `-6` is an
+abort (for example a panic), `-11` a segmentation fault. The app's own error
+is often on the last screen. For a Rust app, pass
+`env={"RUST_BACKTRACE": "1"}`.
 
-**Fix:** never store `region.text`; always re-fetch via `tui.region(...)`
-or pass the spec to `wait_for_text`.
+If it works in your shell but not in the test, compare environments. tuiwright
+removes variables that describe your terminal, such as `TERM_PROGRAM`, `TMUX`
+and `NO_COLOR`. Set them in `env` if the app needs them.
 
-## §B — Text just isn't appearing
+## B. The text isn't there
+
+Watch what the app does over time:
 
 ```bash
-uv run python -c "
+uv run python - <<'PY'
 import asyncio
 from tuiwright import TuiSession
+
 async def main():
-    s = TuiSession()
-    await s.start(['<binary>'], env={'API_KEY': 'sk-test'}, cols=140, rows=44)
-    for i in range(10):
-        await asyncio.sleep(1)
-        print(f'--- t={i+1}s ---')
-        print(s.screen.text)
-        if '<expected>' in s.screen.text: break
-    await s.stop()
+    async with TuiSession() as tui:
+        await tui.start(["path/to/app"], cols=100, rows=30)
+        for second in range(5):
+            await asyncio.sleep(1)
+            print(f"--- {second + 1}s, exit code {tui.exit_code}")
+            print(tui.screen.text)
+
 asyncio.run(main())
-"
+PY
 ```
 
-Common causes:
+Then fix the expectation, give the app what it's missing (a variable, a file,
+a wider terminal), or report a bug in the app. Don't just raise the timeout.
 
-- App needs an API key / env var. Add it to `env=`.
-- App is waiting on stdin you haven't provided. Send the right key.
-- App died early. Check `s.alive` after each tick.
-- Text is rendered with attrs that change the visible char (e.g. a
-  ligature). Check `s.screen.cells[row][col]` directly.
+## C. The text is there
 
-## §C — Race conditions
+- `region="Title"` matches the first box whose top border contains that text.
+  Use a longer part of the title if several match.
+- Text wrapped over two lines never matches as one string. Wait for a shorter
+  part, or use a regex with `\s+`.
+- A stored `tui.screen` or `region.text` never updates. Pass the region to
+  the wait, or read `tui.screen` again.
 
-A test that passes sometimes is almost always missing a `wait_for_*`
-between an input and an assertion. Don't fix with `asyncio.sleep` —
-add the right wait:
+## D. It fails only sometimes
+
+Find the action with no wait for its effect:
 
 ```python
 await tui.press("ctrl+p")
-await tui.wait_for_text("Settings")        # not asyncio.sleep(0.5)
-assert "Models" in tui.screen.text
+assert "Models" in tui.screen.text                        # races the redraw
+
+await tui.press("ctrl+p")
+await tui.wait_for_text("Models", region="Settings")      # correct
 ```
 
-If the screen changes after the wait fires (e.g. animations,
-debounced layout), follow with `wait_for_stable`:
+Other common causes:
+
+- Waiting for text that was already on screen before the action. Wait for
+  something that only the action produces.
+- Waiting for a title, then asserting on content drawn a moment later. Wait
+  for the content.
+- `wait_for_text_gone` before the text had appeared.
+
+`asyncio.sleep` hides these on a fast machine and fails on a slow one.
+
+## E. Input has no effect
 
 ```python
-await tui.wait_for_text("Settings")
-await tui.wait_for_stable(quiet_ms=150)
-assert "Models" in tui.screen.text
+print(sorted(tui.screen.modes), tui.mode_enabled("mouse"), tui.mode_enabled("kitty_keyboard"))
 ```
 
-## §D — Input goes nowhere
+- **Mouse, paste or focus:** `await tui.wait_for_mode("mouse")` first. If it
+  never comes, the app doesn't support it.
+- **`shift+enter`, `ctrl+enter`, `ctrl+shift+x`:** these only differ from the
+  plain key if the app enables the kitty keyboard protocol. Use
+  `await tui.wait_for_mode("kitty_keyboard")`.
+- **Several quick presses:** some apps handle one event per frame. Wait for the
+  effect of each, or use `press("down", times=5, delay=0.02)`.
+- **Keys sent during startup:** wait for the prompt or footer first.
 
-Quick triage:
+## F. The screen never settles
 
-```python
-# In a debug script:
-print("mouse tracking on:", tui._emu.is_mouse_tracking())
-print("paste mode on:", tui._emu.is_bracketed_paste())
-print("focus mode on:", tui._emu.is_focus_events())
-print("DEC modes:", sorted(tui._emu.private_modes))
-```
+The error lists the rows that changed last. Wait for text instead, or watch
+only the part you care about: `wait_for_stable(region="Files")`.
 
-If the relevant mode is **off**, the app hasn't enabled it yet. Wait
-for it:
+## G. The snapshot keeps changing
 
-```python
-await tui.wait_for_predicate(
-    lambda _: tui._emu.is_mouse_tracking(),
-    timeout=3,
-    description="mouse enabled",
-)
-```
+`uv run pytest -vv -k name` shows the full diff.
 
-If the mode is on but input still does nothing, check whether the app
-debounces. Rapid input bursts often get coalesced. Add
-`wait_for_stable(quiet_ms=80)` between presses.
+- **Ids, times, versions, paths:** hide them with
+  `tui.screen.mask(r"\d+ms", regex=True)`, or make the app print fixed values.
+- **The `cursor=` or `modes=` header line:** the screen was captured before
+  the app finished. Wait for the last thing drawn, then
+  `wait_for_stable(quiet_ms=200)`.
+- **An animation:** wait for its last frame, or turn it off in the app.
 
-Special characters: `Ctrl-S` and `Ctrl-Q` are flow control on most
-PTYs, but `tuiwright._pty._set_raw_mode` disables IXON / IXOFF
-specifically to make these work. If a test bypasses `TuiSession.start`
-and writes directly to a raw `ptyprocess.PtyProcess`, it will hit the
-old behaviour.
-
-## §E — Snapshot keeps flapping
-
-Causes (in order of likelihood):
-
-1. **Cursor position** is part of the snapshot header. If the cursor
-   moves between runs (app re-renders the composer), the snapshot
-   changes even when the visible content doesn't. Fix: add a final
-   `await tui.wait_for_stable(quiet_ms=200)` before the snapshot.
-2. **A DEC mode toggle** got recorded. Modes is part of the header.
-   Make sure all mode-setting happens before the snapshot.
-3. **Environment-dependent text** in the render — a version number,
-   model name, working directory. Mock those out or use a partial
-   `region` check instead of a full screen snapshot.
-
-## Last resort
-
-Run the suite 20 times to confirm flakiness:
+## Confirm the fix
 
 ```bash
-for i in $(seq 20); do
-  uv run pytest tests/test_x.py::test_thing -q --timeout=20 || echo "FAIL on iter $i"
-done | grep -c FAIL
+for i in $(seq 20); do uv run pytest tests/test_x.py::test_thing -q || echo "FAILED run $i"; done
 ```
 
-0 failures → not flaky, retire the suspicion.
-1–3 failures → real but rare race, look harder at the wait_for_* calls.
-4+ failures → genuine framework or app bug; capture the failing cast
-file and open an issue.
+If it still fails, keep the recording (`--tui-trace-dir=traces`). It replays
+with `asciinema play` and is the best thing to attach to a bug report at
+https://github.com/PandelisZ/tuiwright/issues.

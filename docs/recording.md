@@ -1,4 +1,8 @@
-# Record & generate
+---
+description: "Use an app under tuiwright record and turn the session into a pytest test. Covers record, codegen and replay."
+---
+
+# Record a test
 
 `tuiwright record` is a wrapper that lets you drive a TUI interactively
 while everything you do is recorded. `tuiwright codegen` turns that
@@ -12,7 +16,7 @@ The workflow is "do it once, capture forever":
 tuiwright record --output tests/test_save_flow.py myapp
 
 # 2. tests/test_save_flow.py now contains:
-async def test_recorded(tui, snapshot):
+async def test_recorded(tui: TuiSession, snapshot: SnapshotAssertion) -> None:
     await tui.start("myapp", cols=120, rows=40)
     await tui.wait_for_text("Ready")
     await tui.type("hello")
@@ -124,12 +128,12 @@ arrived since the previous input and picks one of:
 |---|---|
 | Distinctive new text appeared | `await tui.wait_for_text("<that text>")` |
 | Output changed but no clean candidate | `await tui.wait_for_stable(quiet_ms=N)` |
-| No output at all | `await tui.wait_for_stable(quiet_ms=N)` |
+| No output at all | nothing |
 
 The heuristic for "distinctive new text" prefers short alphanumeric
-phrases (3-40 chars) that don't appear in the prior screen. Tests
-generated this way are **deterministic** — they wait for the same
-effect we observed during recording.
+phrases (3-40 chars) that weren't visible on the previous screen. Read the
+result before you commit it: a wait may have picked text that changes from
+run to run.
 
 ### Styles
 
@@ -207,20 +211,15 @@ the baseline.
 The full demo from start to finish:
 
 ```bash
-# Build the gode binary (or use any TUI)
-cd /path/to/gode && cargo build --release -p roder-cli
-
-# Record a session
-cd /path/to/tests
 tuiwright record \
-    -o tests/test_gode_recorded.py \
+    -o tests/test_settings.py \
     --test-name test_settings_modal \
-    target/release/gode
+    target/release/myapp
 ```
 
 In the recorded session:
 
-1. Wait for the composer to appear.
+1. Wait for the app to start.
 2. Press <kbd>Ctrl</kbd>+<kbd>P</kbd> to open the Settings modal.
 3. Press <kbd>Ctrl</kbd>+<kbd>]</kbd> then `s` to snapshot the modal.
 4. Press <kbd>Escape</kbd> to close.
@@ -229,9 +228,9 @@ In the recorded session:
 Result:
 
 ```python
-async def test_settings_modal(tui, snapshot):
-    await tui.start(["target/release/gode"], cols=140, rows=44)
-    await tui.wait_for_text("Ask gode to work on this repo")
+async def test_settings_modal(tui: TuiSession, snapshot: SnapshotAssertion) -> None:
+    await tui.start(["target/release/myapp"], cols=140, rows=44)
+    await tui.wait_for_text("Ready")
     await tui.press("ctrl+p")
     await tui.wait_for_text("Settings")
     await tui.wait_for_stable(quiet_ms=120)
@@ -241,5 +240,3 @@ async def test_settings_modal(tui, snapshot):
 ```
 
 Add it to your test suite and commit.
-
-Next: [Pytest fixtures →](pytest/fixtures.md)

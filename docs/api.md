@@ -1,11 +1,11 @@
-# API reference
+---
+description: "Every public class and method with signatures: TuiSession, TuiConfig, Screen, Region, Cell and errors."
+---
 
-Auto-generated from docstrings via
-[mkdocstrings](https://mkdocstrings.github.io/).
+# Python API
 
-## Top-level
-
-::: tuiwright
+Everything here can be imported from `tuiwright`. Names that start with an
+underscore are internal and may change in any release.
 
 ## Session
 
@@ -14,6 +14,8 @@ Auto-generated from docstrings via
 ::: tuiwright.session.TuiConfig
 
 ::: tuiwright.session.TuiTimeoutError
+
+::: tuiwright.session.TuiExitedError
 
 ## Screen model
 
