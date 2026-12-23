@@ -162,6 +162,13 @@ class PtyTransport:
         self._outbox.clear()
         self._drained.set()
 
+    def kill(self, sig: signal.Signals) -> None:
+        """Send the child a signal. Does nothing once it has exited."""
+        if self._proc is None:
+            raise RuntimeError("PtyTransport not running")
+        if not self._exited.is_set():
+            self._proc.kill(sig)
+
     def resize(self, cols: int, rows: int) -> None:
         if self._proc is None or self._fd < 0:
             raise RuntimeError("PtyTransport not running")

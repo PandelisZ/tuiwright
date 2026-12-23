@@ -44,7 +44,6 @@ changed with `git diff -- '*.screen'`.
   locale that exists only on your machine. Start it with `inherit_env=False`
   locally to reproduce.
 - **Terminal size:** pin `cols` and `rows` in `tui.start(...)`.
-- **PNG snapshots:** these need `agg` on the runner.
 - Add `--tui-trace-dir=traces` and upload that folder to see what happened.
 
 ## Reporting back

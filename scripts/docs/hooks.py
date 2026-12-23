@@ -39,6 +39,8 @@ ESSENTIALS = """\
 - Tests are `async def test_x(tui):`. The `tui` fixture is a `TuiSession`. Set `asyncio_mode = "auto"`.
 - Never use `asyncio.sleep` to wait for the app. Follow every action with `wait_for_text`,
   `wait_for_text_gone`, `wait_for_mode`, `wait_for_stable` or `wait_for_exit`.
+- To look at an app from a shell, use `tuiwright run -- CMD`, then `tuiwright press`, `type`,
+  `click` and `screen`. Each prints the screen. Finish with `tuiwright close`.
 - Limit a wait to one box on screen with `region="Box title"`.
 - `tui.screen` is an immutable snapshot. Read it again after each wait.
 - To write tests, load the `tuiwright-test` skill below. It has a template, rules and the full API.
@@ -113,7 +115,7 @@ def on_post_build(config: Any) -> None:
 def _llms_index(base: str) -> str:
     out = [f"# tuiwright\n\n> {SUMMARY}\n\nVersion {tuiwright.__version__}.\n\n{ESSENTIALS}"]
     out.append(f"The whole documentation in one file: {base}llms-full.txt\n")
-    out.append("## Agent skills\n\nInstall all three with `npx skills add PandelisZ/tuiwright`.\n")
+    out.append("## Agent skills\n\nInstall all of them with `npx skills add PandelisZ/tuiwright`.\n")
     for name, description in skills():
         out.append(f"- [{name}]({base}skills/{name}/SKILL.md): {description}")
     for title, uris in _nav:

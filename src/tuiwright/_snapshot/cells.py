@@ -70,6 +70,7 @@ def _serialize_screen(s: Screen) -> str:
         f"# tuiwright screen snapshot v{_FORMAT_VERSION}\n"
         f"# cols={s.cols} rows={s.rows} cursor=({s.cursor.row},{s.cursor.col})"
         f"{' hidden' if s.cursor.hidden else ''}"
+        f"{'' if s.cursor.shape == 'block' else ' ' + s.cursor.shape}"
         f" modes={sorted(s.modes)}\n"
     )
     border = "+" + ("─" * s.cols) + "+\n"
@@ -97,7 +98,13 @@ def _cell_attrs(cell: Cell) -> dict[str, Any]:
         out["fg"] = cell.fg.rgb if cell.fg.rgb else cell.fg.name
     if not cell.bg.is_default:
         out["bg"] = cell.bg.rgb if cell.bg.rgb else cell.bg.name
-    for flag in ("bold", "italic", "underline", "reverse", "strike", "blink"):
+    for flag in ("bold", "dim", "italic", "reverse", "hidden", "strike", "blink"):
         if getattr(cell, flag):
             out[flag] = True
+    if cell.underline:
+        out["underline"] = cell.underline_style if cell.underline_style != "single" else True
+    if not cell.underline_color.is_default:
+        out["underline_color"] = cell.underline_color.rgb or cell.underline_color.name
+    if cell.link:
+        out["link"] = cell.link
     return out

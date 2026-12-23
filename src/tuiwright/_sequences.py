@@ -1,23 +1,35 @@
-"""Escape-sequence tokenizer that sits in front of pyte.
+"""Splits terminal output into tokens, buffering across chunk boundaries.
 
-pyte's own parser only understands a VT102-era grammar. Sequences modern
-TUIs send routinely (colon-separated SGR, DCS/APC strings, ``CSI < u``)
-make it bail out half way and draw the rest of the sequence as text. We
-split the stream into whole sequences first, so the emulator can handle or
-drop each one and only pass pyte what it parses correctly.
+Follows the state machine terminals share (https://vt100.net/emu/dec_ansi_parser):
+C0 controls inside a CSI sequence take effect immediately, CAN and SUB cancel a
+sequence, and ESC starts a new one.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from typing import Final
 
 
 @dataclass(frozen=True, slots=True)
 class Text:
-    """Plain text, C0 controls and two-character escapes: pyte handles these."""
+    """Printable characters."""
+
+    data: str
+
+
+@dataclass(frozen=True, slots=True)
+class Control:
+    """One C0 control character."""
+
+    char: str
+
+
+@dataclass(frozen=True, slots=True)
+class Esc:
+    """``ESC`` with optional intermediates and a final byte, such as ``7`` or ``(0``."""
 
     data: str
 
@@ -40,6 +52,7 @@ class Csi:
 class Osc:
     code: str
     payload: str
+    terminator: str = "\x1b\\"  # replies must end the way the request did
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,26 +63,27 @@ class StringSeq:
     payload: str
 
 
-Token = Text | Csi | Osc | StringSeq
+Token = Text | Control | Esc | Csi | Osc | StringSeq
 
 _SEQUENCE: Final[re.Pattern[str]] = re.compile(
     r"\x1b\[(?P<prefix>[<=>?]?)(?P<params>[0-9:;]*)(?P<inter>[ -/]*)(?P<final>[@-~])"
-    r"|\x1b\](?P<osc>[^\x07\x1b]*)(?:\x07|\x1b\\)"
-    r"|\x1b(?P<kind>[PX^_])(?P<string>(?:[^\x1b]|\x1b[^\\])*)\x1b\\"
+    r"|\x1b\](?P<osc>[^\x07\x1b\x18\x1a]*)(?P<end>\x07|\x1b\\)"
+    r"|\x1b(?P<kind>[PX^_])(?P<string>[^\x1b\x18\x1a]*)\x1b\\"
+    r"|\x1b(?P<esc>[ -/]*[0-OQ-WYZ\\`-~])"
 )
 
 # A prefix of any of the above: hold it back until the rest arrives.
 _INCOMPLETE: Final[re.Pattern[str]] = re.compile(
-    r"\x1b(?:"
-    r"\[[<=>?]?[0-9:;]*[ -/]*"
-    r"|\][^\x07\x1b]*\x1b?"
-    r"|[PX^_](?:[^\x1b]|\x1b[^\\])*\x1b?"
-    r")?\Z"
+    r"\x1b(?:\[[<=>?]?[0-9:;]*[ -/]*|\][^\x07\x1b\x18\x1a]*\x1b?|[PX^_][^\x1b\x18\x1a]*\x1b?|[ -/]+)?\Z"
 )
+# A CSI sequence with something in it that doesn't fit the grammar above.
+_CSI_BODY: Final[re.Pattern[str]] = re.compile(r"\x1b\[[\x00-\x17\x19\x1c-\x3f]*")
+_C0_IN_CSI: Final[re.Pattern[str]] = re.compile(r"[\x00-\x17\x19\x1c-\x1f]")
+_TEXT: Final[re.Pattern[str]] = re.compile(r"[^\x00-\x1f\x7f-\x9f]+")
 
 
 class Tokenizer:
-    """Splits terminal output into tokens, buffering across chunk boundaries."""
+    """Feed it output in any chunks; it yields only complete tokens."""
 
     def __init__(self) -> None:
         self._pending = ""
@@ -79,25 +93,63 @@ class Tokenizer:
         self._pending = ""
         pos = 0
         while pos < len(data):
-            esc = data.find("\x1b", pos)
-            if esc == -1:
-                yield Text(data[pos:])
-                return
-            if esc > pos:
-                yield Text(data[pos:esc])
-            m = _SEQUENCE.match(data, esc)
+            text = _TEXT.match(data, pos)
+            if text is not None:
+                yield Text(text[0])
+                pos = text.end()
+                continue
+            char = data[pos]
+            if char != "\x1b":
+                if char < " ":  # DEL and C1 controls are ignored
+                    yield Control(char)
+                pos += 1
+                continue
+            m = _SEQUENCE.match(data, pos)
             if m is not None:
                 yield _to_token(m)
                 pos = m.end()
-            elif _INCOMPLETE.match(data, esc):
-                self._pending = data[esc:]
+            elif _INCOMPLETE.match(data, pos):
+                self._pending = data[pos:]
                 return
-            elif data[esc + 1] in "\x1b]":
-                # Cut short by another escape: terminals abandon the first one.
-                pos = data.index("\x1b", esc + 1)
+            elif data[pos + 1] == "[":
+                end = yield from self._irregular_csi(data, pos)
+                if end is None:
+                    return
+                pos = end
             else:
-                yield Text(data[esc : esc + 2])
-                pos = esc + 2
+                pos = _abandon(data, pos)
+
+    def _irregular_csi(self, data: str, pos: int) -> Generator[Token, None, int | None]:
+        """Execute controls embedded in a CSI sequence, then the sequence itself."""
+        body = _CSI_BODY.match(data, pos)
+        assert body is not None
+        for control in _C0_IN_CSI.findall(body[0]):
+            yield Control(control)
+        clean = _C0_IN_CSI.sub("", body[0])
+        end = body.end()
+        if end == len(data):
+            self._pending = clean
+            return None
+        if data[end] in "\x18\x1a":  # cancelled
+            return end + 1
+        if data[end] == "\x1b" or not "@" <= data[end] <= "~":
+            return end
+        m = _SEQUENCE.fullmatch(clean + data[end])
+        if m is not None:  # otherwise malformed, and ignored as a whole
+            yield _to_token(m)
+        return end + 1
+
+
+def _abandon(data: str, pos: int) -> int:
+    """Where to continue after a string or escape that was cut short."""
+    for i in range(pos + 1, len(data)):
+        if data[i] == "\x1b":
+            return i
+        if data[i] in "\x18\x1a":
+            return i + 1
+        if i == pos + 1 and data[i] not in "]PX^_":
+            return i  # ESC followed by something it can't introduce
+    return len(data)
 
 
 def _to_token(m: re.Match[str]) -> Token:
@@ -105,39 +157,7 @@ def _to_token(m: re.Match[str]) -> Token:
         return Csi(m["prefix"], m["params"], m["inter"], m["final"])
     if m["osc"] is not None:
         code, _, payload = m["osc"].partition(";")
-        return Osc(code, payload)
+        return Osc(code, payload, m["end"])
+    if m["esc"] is not None:
+        return Esc(m["esc"])
     return StringSeq(m["kind"], m["string"])
-
-
-def normalize_sgr(params: str) -> list[int]:
-    """Rewrite SGR parameters into the semicolon form pyte understands.
-
-    Handles ``38:2::R:G:B`` / ``38:5:N`` colours and ``4:N`` underline
-    styles, and removes underline colour (58), whose arguments pyte would
-    otherwise apply as unrelated attributes.
-    """
-    out: list[int] = []
-    groups = params.split(";")
-    i = 0
-    while i < len(groups):
-        parts = groups[i].split(":")
-        head = int(parts[0] or 0)
-        i += 1
-        if len(parts) > 1:
-            subs = [int(p or 0) for p in parts[1:]]
-            if head == 4:
-                out.append(24 if subs[0] == 0 else 4)
-            elif head in (38, 48) and subs[0] == 5 and len(subs) >= 2:
-                out += [head, 5, subs[1]]
-            elif head in (38, 48) and subs[0] == 2 and len(subs) >= 4:
-                out += [head, 2, *subs[-3:]] if len(subs) <= 5 else [head, 2, *subs[2:5]]
-            continue
-        if head in (38, 48, 58) and i < len(groups):
-            args = {"5": 2, "2": 4}.get(groups[i], 1)
-            values = [int(g) if g.isdigit() else 0 for g in groups[i : i + args]]
-            i += args
-            if head != 58:
-                out += [head, *values]
-            continue
-        out.append(head)
-    return out

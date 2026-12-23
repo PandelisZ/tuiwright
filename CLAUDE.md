@@ -9,7 +9,7 @@ re-reading the whole codebase.
 
 `tuiwright` is a black-box end-to-end testing framework for terminal
 applications. It spawns the TUI under a real PTY and parses the output
-through a VT102 emulator (`pyte`), then exposes a Playwright-style
+through its own terminal emulator, then exposes a Playwright-style
 async API for input and assertions. It is **not** a TUI itself; it
 **drives** TUIs.
 
@@ -22,10 +22,12 @@ Six layers, bottom up:
    the slave's line discipline in **raw mode** so bytes pass through
    verbatim (this is load-bearing — without it, DEL/Ctrl-S are eaten).
    Output processing (`ONLCR`) stays on, as in a real terminal.
-2. `_sequences.py` + `_emulator.py` — a tokenizer in front of
-   `pyte.Screen`. Handle sequences pyte misparses in `Emulator._csi` /
-   `_osc`; never let raw ones through. Also answers terminal queries,
-   and tracks the alternate screen, kitty keyboard flags and DEC
+2. `_sequences.py` → `_emulator.py` → `_grid.py` — tokens, their
+   meaning, and the cells. Our own engine; its reference is what
+   Alacritty, Ghostty and xterm.js do (`tests/test_conformance.py`, data
+   from `scripts/conformance.py`). Add a case there when you change it.
+   The emulator also answers terminal queries and tracks the alternate
+   screen, kitty keyboard flags and DEC
    private modes (mouse 1000/1002/1003/1006, paste 2004, focus 1004).
 3. `_input.py` — encoders. Keys (`encode_key`), mouse SGR (`encode_mouse`),
    bracketed paste (`encode_paste`), focus (`encode_focus`).
@@ -38,7 +40,7 @@ Six layers, bottom up:
    (`@pytest.mark.tui`), CLI flags.
 
 Snapshot extensions live under `_snapshot/`: `cells.py` for cell-grid
-text snapshots, `png.py` for pixel regression via `agg`.
+text snapshots, `png.py` for pixel regression.
 
 ## Critical invariants
 
@@ -48,6 +50,8 @@ text snapshots, `png.py` for pixel regression via `agg`.
 - **No `asyncio.sleep(n)` as a "wait for state" substitute.** Use
   `wait_for_text` / `wait_for_predicate` / `wait_for_stable`. Sleeping
   is the #1 cause of flakes.
+- **Public async methods carry `@step`** (`_trace/steps.py`), which logs
+  them for the failure report. A new action or wait needs it too.
 - **`Screen` is immutable.** A `Region` carries a snapshot of one
   `Screen`. `wait_for_text(region=...)` re-derives the region from the
   *current* session screen on every poll — preserve that behaviour.
@@ -83,8 +87,6 @@ uv run pytest --snapshot-update        # refresh syrupy snapshots
 uv run pytest -k mouse                 # one keyword
 ```
 
-For PNG snapshot work you need `agg` on PATH (`brew install agg` or
-`cargo install --git https://github.com/asciinema/agg`).
 
 ## Common gotchas an agent will hit
 
@@ -106,13 +108,19 @@ src/tuiwright/
 ├── _env.py               # the child's environment
 ├── _sequences.py         # escape-sequence tokenizer
 ├── _pty.py               # ptyprocess wrapper
-├── _emulator.py          # pyte + DEC modes
+├── _emulator.py          # escape sequences → grid, modes, query replies
+├── _grid.py              # cells, wrapping, scrolling, scrollback
+├── locator.py            # get_by_text / get_by_style / get_by_link
+├── _render.py, _glyphs.py # SVG and PNG screenshots
+├── _live.py              # background sessions for the CLI
 ├── _snapshot/cells.py    # screen→text snapshots
-├── _snapshot/png.py      # PNG snapshots via agg
+├── _snapshot/png.py      # PNG snapshots
 ├── _trace/recorder.py    # asciinema cast writer
+├── _trace/steps.py       # what the test did
+├── _trace/report.*       # failure report, HTML and Markdown
 └── pytest_plugin.py      # fixtures + CLI flags
 
-tests/                    # ~300 tests, ~13 s, zero flakes
+tests/                    # ~1200 tests, ~25 s, zero flakes
 examples/gode/            # 5 tests against a real ratatui binary
 .claude/skills/           # Skills for AI agents driving this repo
 ```
@@ -124,6 +132,7 @@ If you're invoked here as a slash command, these are loaded:
 - `/tuiwright-test` — scaffold a new test file with proper fixtures
 - `/tuiwright-run` — run the right pytest command for a goal
 - `/tuiwright-debug` — investigate a flaky or hanging test
+- `/tuiwright-drive` — use an app from the shell
 
 See `.claude/skills/<name>/SKILL.md` for each. People install these in their
 own projects, so they must not refer to files in this repo. `tuiwright-test`

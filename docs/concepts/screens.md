@@ -22,10 +22,14 @@ and equality is well-defined.
 ```python
 cell = screen.cells[row][col]
 cell.char          # str (single grapheme)
-cell.fg, cell.bg   # Color (named, default, or rgb hex)
+cell.fg, cell.bg   # Color: .name is "red", "brightblue"... or "default"; .rgb is hex
 cell.bold          # bool
+cell.dim
 cell.italic
-cell.underline
+cell.underline     # bool; underline_style is "single", "curly"...
+cell.underline_color
+cell.hidden
+cell.link          # target of a hyperlink, or ""
 cell.reverse
 cell.strike
 cell.blink

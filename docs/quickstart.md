@@ -115,7 +115,7 @@ sequenceDiagram
     PTY->>App: fork + exec
     App-->>PTY: ANSI output
     PTY-->>TuiSession: bytes
-    TuiSession->>TuiSession: feed pyte emulator
+    TuiSession->>TuiSession: feed the emulator
     Test->>TuiSession: wait_for_text("CPU")
     TuiSession-->>Test: matched
     Test->>TuiSession: press("q")

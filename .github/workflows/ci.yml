@@ -38,15 +38,6 @@ jobs:
       - name: Type-check
         run: uv run mypy src
 
-      - name: Install agg (for PNG tests)
-        if: runner.os == 'Linux'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v1.9.0 -R asciinema/agg -p agg-x86_64-unknown-linux-gnu -O "$RUNNER_TEMP/agg"
-          chmod +x "$RUNNER_TEMP/agg"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-
       - name: Run tests (5 iterations for flake check)
         run: |
           for i in 1 2 3 4 5; do

@@ -1,6 +1,6 @@
 """Asciinema cast v2 recorder.
 
-Writes a file that asciinema's ``agg`` CLI can render to PNG / GIF, and
+Writes a file that asciinema can play and ``agg`` can turn into a GIF, and
 that asciinema-player can replay in a browser. Format spec:
 
     https://docs.asciinema.org/manual/asciicast/v2/

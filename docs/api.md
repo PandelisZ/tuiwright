@@ -17,6 +17,12 @@ underscore are internal and may change in any release.
 
 ::: tuiwright.session.TuiExitedError
 
+## Locators
+
+::: tuiwright.locator.Locator
+
+::: tuiwright.locator.Match
+
 ## Screen model
 
 ::: tuiwright.screen.Screen

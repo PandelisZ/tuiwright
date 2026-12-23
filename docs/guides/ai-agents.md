@@ -21,6 +21,7 @@ looks for them. Add `-g` to install them for all your projects.
 | Skill | The agent uses it to |
 |---|---|
 | [`tuiwright-test`](https://pandelisz.github.io/tuiwright/skills/tuiwright-test/SKILL.md) | Look at the app, then write a test. Has a template, rules and the full API. |
+| [`tuiwright-drive`](https://pandelisz.github.io/tuiwright/skills/tuiwright-drive/SKILL.md) | Use an app from the shell, one command at a time, and see the screen after each |
 | [`tuiwright-run`](https://pandelisz.github.io/tuiwright/skills/tuiwright-run/SKILL.md) | Pick the right command, read failures, and update snapshots only when you approve |
 | [`tuiwright-debug`](https://pandelisz.github.io/tuiwright/skills/tuiwright-debug/SKILL.md) | Find the cause of a flaky, hanging or failing test |
 
@@ -95,22 +96,18 @@ Every page also has a "Copy page as Markdown" button.
 
 ## Let the agent see its own work
 
-The same API works outside pytest. This prints the screen after a key press,
-which is enough for an agent to check a layout while it is still working on it:
+`tuiwright run` keeps the app open between commands, and each command prints
+the screen. That is enough for an agent to check a layout while it is still
+working on it:
 
-```python
-import asyncio
-from tuiwright import TuiSession
-
-
-async def main():
-    async with TuiSession() as tui:
-        await tui.start(["target/debug/myapp"], cols=100, rows=30)
-        await tui.wait_for_text("? help")
-        await tui.press("?")
-        await tui.wait_for_stable(quiet_ms=200)
-        print(tui.screen.text)
-
-
-asyncio.run(main())
+```bash
+tuiwright run -- target/debug/myapp
+tuiwright press ?
+tuiwright screenshot help.png
+tuiwright close
 ```
+
+See [Drive an app from the shell](cli-sessions.md).
+
+When a test fails, point the agent at the `.md` file named in the output. It
+has the error, the last screen and [every step](reports.md).

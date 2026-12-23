@@ -136,6 +136,17 @@ await tui.drag(from_row=4, from_col=10, to_row=4, to_col=25)
 Some TUIs only fire selection logic if the mouse button is held with
 motion events — the `drag` helper does exactly that.
 
+### Hold a button
+
+`mouse_down` and `mouse_up` are the two halves of a click, for apps that react
+while the button is held:
+
+```python
+await tui.mouse_down(4, 10)
+await tui.wait_for_text("Release to drop")
+await tui.mouse_up(4, 10)
+```
+
 ## Strict-mouse mode
 
 For a project where mouse input is critical, set

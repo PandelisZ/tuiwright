@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>@TITLE@</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#e4e9eb, #313b40); --soft: light-dark(#505b61, #a9b5ba);
+  --pick: light-dark(#ffe9a3, #4a431f); --bad: light-dark(#b3261e, #ff8a80); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: light-dark(#fff, #1a2023); }
+header { padding: 20px 24px 16px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0 0 6px; font-size: 20px; overflow-wrap: anywhere; }
+header div, header p { margin: 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+pre.error { max-height: 13em; overflow: auto; margin: 14px 0 0; padding-left: 14px; border-left: 3px solid var(--bad);
+  font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+main { display: grid; grid-template-columns: minmax(260px, 27%) 1fr; }
+ol { list-style: none; margin: 0; padding: 8px; max-height: 100vh; overflow: auto; position: sticky; top: 0; }
+li button { display: flex; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none;
+  color: inherit; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; text-align: left; cursor: pointer; }
+li button:hover { background: light-dark(#f1f4f5, #232b2f); }
+li button[aria-current] { background: var(--pick); }
+li span { flex: 1; overflow-wrap: anywhere; }
+li time { color: var(--soft); white-space: nowrap; }
+li .failed { color: var(--bad); font-weight: 600; }
+figure { margin: 0; padding: 20px 24px; border-left: 1px solid var(--line); min-width: 0; }
+figure svg { display: block; width: 100%; height: auto; max-height: calc(100vh - 110px); border-radius: 6px; }
+figcaption { display: flex; justify-content: space-between; gap: 20px; margin-top: 10px; color: var(--soft); font-size: 13px; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; } figure { order: -1; border: 0; padding: 12px; }
+  ol { position: static; max-height: none; } }
+</style>
+<header><h1>@TITLE@</h1>@FACTS@@ERROR@</header>
+<main>
+<ol id="steps"></ol>
+<figure><div id="screen"></div>
+<figcaption><span id="changed"></span><span id="cell">Up and down keys move between steps</span></figcaption></figure>
+</main>
+<script id="data" type="application/json">@DATA@</script>
+<script>
+const { steps, rows, cell: [w, h], background } = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+let current = 0;
+function show(index, focus) {
+  current = Math.max(0, Math.min(steps.length - 1, index));
+  const step = steps[current], before = steps[current - 1], [cols, lines] = step.size;
+  const changed = step.rows.map((id, i) => !before || before.rows[i] !== id);
+  $("screen").innerHTML = `<svg viewBox="-6 0 ${cols * w + 6} ${lines * h}" role="img" xml:space="preserve"
+    font-family="'JetBrains Mono',ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="15">
+    <rect x="-6" width="${cols * w + 6}" height="${lines * h}" fill="#${background}"/>` +
+    step.rows.map((id, i) => `<g transform="translate(0 ${i * h})">${rows[id]}` +
+      (before && changed[i] ? `<rect x="-6" width="3" height="${h}" fill="#ffd65c"/>` : "") + "</g>").join("") +
+    step.cursor + "</svg>";
+  $("screen").firstChild.setAttribute("aria-label", step.text);
+  const n = changed.filter(Boolean).length;
+  $("changed").textContent = before ? (n ? `${n} row${n > 1 ? "s" : ""} changed in this step` : "Nothing changed in this step") : "First screen";
+  document.querySelectorAll("li button").forEach((b, i) => {
+    b.toggleAttribute("aria-current", i === current);
+    if (i === current) { b.scrollIntoView({ block: "nearest" }); if (focus) b.focus(); }
+  });
+}
+steps.forEach((step, i) => {
+  const li = document.createElement("li"), button = document.createElement("button");
+  const call = document.createElement("span"), time = document.createElement("time");
+  call.textContent = step.call + (step.error ? " failed" : "");
+  if (step.error) call.className = "failed", button.title = step.error;
+  time.textContent = step.took.toFixed(2) + "s";
+  button.append(call, time);
+  button.onclick = () => show(i);
+  li.append(button);
+  $("steps").append(li);
+});
+addEventListener("keydown", (e) => {
+  const move = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[e.key];
+  if (move && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); show(current + move, true); }
+});
+$("screen").addEventListener("mousemove", (e) => {
+  const svg = e.currentTarget.firstChild, box = svg.getBoundingClientRect(), view = svg.viewBox.baseVal;
+  const scale = Math.min(box.width / view.width, box.height / view.height);
+  const x = (e.clientX - box.left - (box.width - view.width * scale) / 2) / scale + view.x;
+  const y = (e.clientY - box.top - (box.height - view.height * scale) / 2) / scale;
+  if (x >= 0 && y >= 0) $("cell").textContent = `row ${Math.floor(y / h)}, col ${Math.floor(x / w)}`;
+});
+const failed = steps.findIndex((s) => s.error);
+show(failed < 0 ? steps.length - 1 : failed);
+</script>

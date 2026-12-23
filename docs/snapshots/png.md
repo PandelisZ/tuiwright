@@ -1,150 +1,55 @@
 ---
-description: "Compare rendered images of the screen with agg and pixelmatch, and when that is worth it."
+description: "Save the screen as PNG or SVG, and compare images pixel by pixel when that is worth it."
 ---
 
-# PNG snapshots
-
-PNG snapshots render the live asciinema cast through
-[`agg`](https://github.com/asciinema/agg) and compare with
-[`pixelmatch`](https://github.com/whtsky/pixelmatch-py). They catch
-pixel-level regressions that cell-grid snapshots can miss: font
-metric changes, anti-aliasing, ambiguous-width character rendering.
-
-!!! info "Prerequisite"
-
-    PNG snapshots require the `agg` binary on `PATH`.
-
-    ```bash
-    brew install agg                              # macOS
-    cargo install --git https://github.com/asciinema/agg
-    ```
-
-    Without `agg`, PNG assertions raise `FileNotFoundError` with a
-    pointer to this page. Cell-grid snapshots keep working.
-
-## Quick start
+# Screenshots and PNG snapshots
 
 ```python
-import pytest
-from syrupy.assertion import SnapshotAssertion
-from tuiwright import PNGSnapshotExtension, TuiSession
+tui.png(out_path="home.png")     # also returns the bytes
+tui.svg(out_path="home.svg")     # also returns the text
+```
 
-pytestmark = pytest.mark.asyncio
+Nothing else needs to be installed. PNG images are drawn with a bundled font
+(JetBrains Mono), so they are the same on every machine. `scale` sets the
+size: 2 by default, which suits high-density displays.
+
+!!! note "Characters outside the bundled font"
+
+    CJK text is drawn with a font from your system, so it can differ between
+    machines. Colour emoji and anything no font has appear as an outlined box.
+
+## Compare images
+
+```python
+from tuiwright import PNGSnapshotExtension
 
 
-async def test_layout_png(tui: TuiSession, snapshot: SnapshotAssertion):
+async def test_layout_png(tui, snapshot):
     await tui.start("myapp", cols=120, rows=30)
     await tui.wait_for_text("Ready")
     await tui.wait_for_stable(quiet_ms=200)
-
-    png = tui.png()
-    assert png == snapshot(extension_class=PNGSnapshotExtension)
+    assert tui.png() == snapshot(extension_class=PNGSnapshotExtension)
 ```
 
-First run creates the PNG snapshot:
+Create the image with `pytest --snapshot-update`. It lands in
+`tests/__snapshots__/<test_module>/<test_name>.png`.
 
-```bash
-pytest --snapshot-update
-```
-
-Files land as `<test_name>.png` under `tests/__snapshots__/<test_module>/`.
-
-## How rendering works
-
-```mermaid
-sequenceDiagram
-    participant Test
-    participant TuiSession
-    participant Cast as .cast file
-    participant agg
-    Test->>TuiSession: tui.png()
-    TuiSession->>Cast: live asciinema cast file
-    TuiSession->>agg: agg --theme asciinema --cols N --rows M cast.cast out.gif
-    agg-->>TuiSession: animated GIF
-    TuiSession-->>Test: last frame as PNG
-```
-
-Every session records to a `.cast` file (asciinema v2 format). When
-you call `tui.png()`, `agg` renders the recording and tuiwright returns the
-last frame: the screen as it is now.
-
-## Comparison
-
-Two PNGs are considered equal if:
-
-1. Their bytes are identical (fast path), or
-2. They have the same dimensions and `pixelmatch` finds **zero
-   mismatched pixels** with the configured threshold.
-
-The default threshold (`0.1`) allows minor anti-aliasing differences
-that don't affect the visible content. Increase tolerance for tests
-that run across different platforms:
+Two images match if they have the same size and
+[`pixelmatch`](https://github.com/whtsky/pixelmatch-py) finds no differing
+pixel. To allow more tolerance:
 
 ```python
 class TolerantPNG(PNGSnapshotExtension):
-    threshold = 0.3
+    threshold = 0.3              # 0.1 by default
     include_anti_alias = False
 ```
 
-## On mismatch
-
-The test fails and the committed PNG stays as it was. To see the new image,
-write it to a file with `tui.png(out_path="new.png")`, or run with
+When a test fails, the saved image stays as it was. Run with
 `--snapshot-update` and compare the two versions in your diff tool.
 
-## When to use PNG
+## Which kind of snapshot
 
-Cell-grid snapshots are cheaper and easier to review — use them as
-the default. Reach for PNG when:
-
-- You're testing **glyph rendering** (custom fonts, sixel images,
-  ligatures).
-- You're testing **colour fidelity** in a way that goes beyond the
-  cell attrs (gradients, true-colour transitions).
-- You're testing **alignment** at sub-cell precision (rare).
-- You want **demo screenshots** that double as regression tests.
-
-Most projects use PNG for one or two "this is the canonical view"
-snapshots and cell-grid for the rest.
-
-## Performance
-
-PNG rendering is slower than cell-grid:
-
-| Op | Typical time |
-|---|---|
-| Cell-grid snapshot capture | <1 ms |
-| Cell-grid comparison | <1 ms |
-| PNG render via `agg` | 50-200 ms |
-| PNG comparison (pixelmatch) | 5-30 ms |
-
-For a CI suite with many snapshot tests, keep PNGs to the handful
-that benefit from pixel-level checking. Use cell-grid for the rest.
-
-## Theming
-
-`agg` supports several built-in themes. Pass via `tui.png()`:
-
-```python
-png = tui.png(theme="dracula")
-```
-
-| Theme | Use |
-|---|---|
-| `asciinema` (default) | Neutral mid-grey background |
-| `monokai` | High-contrast for screenshots |
-| `dracula` | Dark with vivid accent colours |
-| `solarized-dark` / `solarized-light` | Easy on the eyes |
-| `nord` | Cool muted palette |
-
-Themes are baked into the rendered PNG — match the theme you use for
-demo screenshots so they double as regression baselines.
-
-## CI considerations
-
-- **Install `agg` in CI.** Add it to your workflow:
-  ```yaml
-  - run: cargo install --git https://github.com/asciinema/agg
-  ```
-- **Expect differences between machines.** Fonts and `agg` versions change
-  the pixels. Create the snapshots in the environment that checks them.
+Use [screen snapshots](cell-grid.md) by default. They include every colour and
+style, and a reviewer can read the diff. An image adds little for catching
+mistakes, but it is easier to look at: use one for the view that people know
+your app by, or for screenshots in your documentation.

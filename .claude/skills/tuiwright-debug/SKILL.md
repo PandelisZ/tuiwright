@@ -11,8 +11,10 @@ description: Find out why a tuiwright test is flaky, hanging or failing. Use whe
 uv run pytest tests/test_x.py::test_thing -v
 ```
 
-The report has the app's state, its last screen and a recording. Usually the
-screen shows the cause: a dialog nobody closed, a loading message, an error,
+The output names a report "for coding agents" (`.md`). Read that file: it has
+the error, the last screen, and what changed on screen at each step. The error
+also names the nearest miss, such as the right text in the wrong colour.
+Usually the screen shows the cause: a dialog nobody closed, a loading message, an error,
 or slightly different wording.
 
 | What you see | Cause | Go to |
