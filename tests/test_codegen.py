@@ -229,3 +229,25 @@ class TestEmptyCast:
         # Still parses and contains the test function declaration.
         parse(src)
         assert "async def test_recorded" in src
+
+
+def test_resize_events_are_replayed(tmp_path: Path) -> None:
+    cast = tmp_path / "resize.cast"
+    cast.write_text(
+        '{"version": 2, "width": 80, "height": 24, "title": "app"}\n'
+        '[0.1, "o", "Ready"]\n[0.2, "r", "100x30"]\n[0.3, "o", "wide"]\n'
+    )
+    assert "await tui.resize(100, 30)" in generate_test(cast)
+
+
+def test_waits_only_for_text_that_was_not_visible_before(tmp_path: Path) -> None:
+    cast = tmp_path / "count.cast"
+    cast.write_text(
+        '{"version": 2, "width": 40, "height": 5, "title": "app"}\n'
+        '[0.1, "o", "Tasks 1 of 3\\r\\nRenew passport"]\n'
+        '[0.2, "i", "x"]\n'
+        '[0.3, "o", "\\u001b[HTasks 2 of 3\\r\\nRenew passport !"]\n'
+    )
+    after_input = generate_test(cast).split('tui.type("x")')[1]
+    assert 'wait_for_text("Tasks 2 of 3")' in after_input
+    assert after_input.count("wait_for_stable") == 1

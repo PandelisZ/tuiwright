@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tuiwright._emulator import Emulator
 from tuiwright.screen import Position, Screen
 
@@ -102,3 +104,68 @@ class TestRegion:
             pass
         else:
             raise AssertionError("expected LookupError")
+
+    def test_every_ratatui_border_type(self) -> None:
+        for tl, tr, bl, br, h, v in ("┌┐└┘─│", "╭╮╰╯─│", "┏┓┗┛━┃", "╔╗╚╝═║"):
+            s = make_screen(
+                [f"{tl}{h} Logs {h}{tr}", f"{v} line 1 {v}"[:9] + v, f"{bl}{h * 8}{br}"]
+            )
+            assert s.region(title="Logs").text.strip() == "line 1", tl
+
+    def test_border_with_close_button_and_second_title(self) -> None:
+        """Roder's modals put a clickable close button next to the corner."""
+        s = make_screen(
+            [
+                "Menu bar: Menu",
+                "  ╭ Menu (Esc close) ── \u00d7 ╮",
+                "  │ Models                │",
+                "  ├───────────────────────┤",
+                "  │ Themes                │",
+                "  ╰───────────────────────╯",
+            ]
+        )
+        for title in ("Menu", "\u00d7"):
+            r = s.region(title=title)
+            assert (r.top, r.bottom, r.left, r.right) == (2, 5, 3, 26)
+
+    def test_side_by_side_boxes(self) -> None:
+        s = make_screen(["╭ A ─╮╭ B ─╮", "│ 1  ││ 2  │", "╰────╯╰────╯"])
+        assert s.region(title="A").text.strip() == "1"
+        assert s.region(title="B").text.strip() == "2"
+
+    def test_text_between_boxes_is_not_a_title(self) -> None:
+        s = make_screen(["╭──╮ B ╭──╮", "│  │   │  │", "╰──╯   ╰──╯"])
+        with pytest.raises(LookupError):
+            s.region(title="B")
+
+    def test_region_find_returns_screen_positions(self) -> None:
+        s = make_screen(["╭ A ─╮╭ B ─╮", "│ x  ││ x  │", "╰────╯╰────╯"])
+        r = s.region(title="B")
+        assert r.find("x") == [Position(1, 8)]
+        assert r.cell(0, 1).char == "x"
+        assert len(r.cells) == 1
+
+
+class TestMaskAndDiff:
+    def test_mask_hides_only_the_match(self) -> None:
+        s = make_screen(["thread 1a2b idle"])
+        assert s.mask(r"(?<=thread )\w+", regex=True).text == "thread XXXX idle"
+        assert s.mask("absent") == s
+
+    def test_mask_covers_wide_characters_by_column(self) -> None:
+        emu = Emulator(cols=8, rows=1)
+        emu.feed("你好 x".encode())
+        s = Screen.from_emulator(emu)
+        assert s.mask("好", char="*").row_padded(0) == "你** x  "
+
+    def test_mask_rejects_long_replacement(self) -> None:
+        with pytest.raises(ValueError, match="single character"):
+            make_screen(["x"]).mask("x", char="ab")
+
+    def test_diff(self) -> None:
+        a = make_screen(["one", "two"])
+        assert a.diff(a) == ""
+        assert a.diff(make_screen(["one", "2  "])) == "row 1:\n  - two\n  + 2"
+        assert a.diff(make_screen(["one"])) == "size: 3x2 -> 3x1"
+        red = make_screen(["\x1b[31mone\x1b[0m", "two"], cols=3)
+        assert a.diff(red) == "row 0: style changed in columns 0-2"

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import shutil
 import signal
 import sys
@@ -86,7 +87,7 @@ async def record_session(
         cols=cols,
         rows=rows,
         env=full_env,
-        title=" ".join(argv),
+        title=shlex.join(argv),
     )
 
     if show_banner:
@@ -124,7 +125,8 @@ async def record_session(
         try:
             pty.resize(size.columns, size.lines)
         except OSError:
-            pass
+            return
+        recorder.record_resize(size.columns, size.lines)
 
     loop.add_reader(stdin_fd, on_stdin)
     try:
@@ -150,11 +152,12 @@ async def record_session(
             loop.remove_signal_handler(signal.SIGWINCH)
         except (NotImplementedError, ValueError):
             pass
-        await pty.stop(timeout=2.0)
+        status = await pty.stop(timeout=2.0)
         recorder.close()
         termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_attrs)
 
-    return pty.exit_status or 0
+    # Shells report death by signal N as 128+N.
+    return 128 - status if status < 0 else status
 
 
 # ---------------------------------------------------------------------------

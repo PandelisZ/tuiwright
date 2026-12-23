@@ -1,4 +1,4 @@
-"""syrupy extension that serializes a :class:`Screen` to a reviewable form.
+"""syrupy extension that serializes a ``Screen`` to a reviewable form.
 
 The on-disk format has two parts in one file:
 
@@ -45,7 +45,7 @@ _FORMAT_VERSION = 1
 
 
 class ScreenSnapshotExtension(SingleFileSnapshotExtension):
-    """Snapshots :class:`Screen` values to a reviewable text+JSON file."""
+    """Snapshots ``Screen`` values to a reviewable text+JSON file."""
 
     file_extension = "screen"
     _write_mode = WriteMode.TEXT
@@ -75,7 +75,7 @@ def _serialize_screen(s: Screen) -> str:
     border = "+" + ("─" * s.cols) + "+\n"
     lines = [header, border]
     for r in range(s.rows):
-        row_chars = "".join(c.char for c in s.cells[r]).ljust(s.cols)
+        row_chars = "".join(c.char for c in s.cells[r])
         lines.append("|" + row_chars + "|\n")
     lines.append(border)
 

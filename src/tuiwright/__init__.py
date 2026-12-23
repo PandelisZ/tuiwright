@@ -5,27 +5,46 @@ and PNG snapshot regression.
 
 Quick start:
 
-    async def test_app(tui, snapshot):
+    async def test_app(tui, screen_snapshot):
         await tui.start("myapp")
         await tui.wait_for_text("Ready")
         await tui.type("hello")
         await tui.press("enter")
-        assert tui.screen == snapshot
+        assert tui.screen == screen_snapshot
 """
 
+from typing import TYPE_CHECKING, Any
+
 from tuiwright.screen import Cell, Color, Cursor, Position, Region, Screen
-from tuiwright.session import TuiSession, TuiTimeoutError
+from tuiwright.session import TuiConfig, TuiExitedError, TuiSession, TuiTimeoutError
+
+if TYPE_CHECKING:
+    from tuiwright._snapshot import PNGSnapshotExtension, ScreenSnapshotExtension
 
 __all__ = [
     "Cell",
     "Color",
     "Cursor",
+    "PNGSnapshotExtension",
     "Position",
     "Region",
     "Screen",
+    "ScreenSnapshotExtension",
+    "TuiConfig",
+    "TuiExitedError",
     "TuiSession",
     "TuiTimeoutError",
     "__version__",
 ]
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
+
+
+def __getattr__(name: str) -> Any:
+    # Loaded on demand: they pull in syrupy and Pillow, which the CLI and
+    # plain TuiSession users don't need.
+    if name in ("PNGSnapshotExtension", "ScreenSnapshotExtension"):
+        from tuiwright import _snapshot
+
+        return getattr(_snapshot, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

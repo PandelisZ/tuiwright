@@ -85,6 +85,14 @@ _NAMED_KEYS: Final[dict[str, bytes]] = {
     "f10": CSI + b"21~",
     "f11": CSI + b"23~",
     "f12": CSI + b"24~",
+    "f13": CSI + b"25~",
+    "f14": CSI + b"26~",
+    "f15": CSI + b"28~",
+    "f16": CSI + b"29~",
+    "f17": CSI + b"31~",
+    "f18": CSI + b"32~",
+    "f19": CSI + b"33~",
+    "f20": CSI + b"34~",
 }
 
 # Keys whose unmodified form is a CSI sequence ending in a single final
@@ -115,6 +123,14 @@ _CSI_TILDE_NUMS: Final[dict[str, int]] = {
     "f10": 21,
     "f11": 23,
     "f12": 24,
+    "f13": 25,
+    "f14": 26,
+    "f15": 28,
+    "f16": 29,
+    "f17": 31,
+    "f18": 32,
+    "f19": 33,
+    "f20": 34,
 }
 
 # F1-F4 with modifiers use ``CSI 1 ; M X`` (X is P/Q/R/S).
@@ -125,6 +141,40 @@ _CSI_F1_F4_FINALS: Final[dict[str, bytes]] = {
     "f4": b"S",
 }
 
+# Spelled-out names for characters that are awkward in a ``+``-joined spec.
+_CHAR_NAMES: Final[dict[str, str]] = {"plus": "+", "minus": "-"}
+
+# Ctrl + punctuation/digits that have a C0 control code in xterm.
+_CTRL_CHARS: Final[dict[str, int]] = {
+    "@": 0x00, "2": 0x00,
+    "[": 0x1B, "3": 0x1B,
+    "\\": 0x1C, "4": 0x1C,
+    "]": 0x1D, "5": 0x1D,
+    "^": 0x1E, "6": 0x1E,
+    "_": 0x1F, "/": 0x1F, "7": 0x1F, "-": 0x1F,
+    "?": 0x7F, "8": 0x7F,
+}  # fmt: skip
+
+# Kitty keyboard protocol progressive-enhancement flags.
+KITTY_DISAMBIGUATE: Final[int] = 1
+KITTY_EVENT_TYPES: Final[int] = 2
+KITTY_ALTERNATE_KEYS: Final[int] = 4
+KITTY_ALL_KEYS: Final[int] = 8
+KITTY_TEXT: Final[int] = 16
+
+# Keys the protocol identifies by codepoint (``CSI code ; mods u``).
+_KITTY_CODES: Final[dict[str, int]] = {
+    "escape": 27, "esc": 27, "enter": 13, "return": 13, "tab": 9,
+    "backspace": 127, "space": 32,
+    **{f"f{n}": 57376 + n - 13 for n in range(13, 21)},
+}  # fmt: skip
+
+# Shifted character -> the unshifted key that produces it on a US layout.
+_US_UNSHIFTED: Final[dict[str, str]] = dict(
+    zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./", strict=True)
+)
+_US_SHIFTED: Final[dict[str, str]] = {v: k for k, v in _US_UNSHIFTED.items()}
+
 
 # -----------------------------------------------------------------------
 # Key parser
@@ -132,6 +182,10 @@ _CSI_F1_F4_FINALS: Final[dict[str, bytes]] = {
 
 
 def _parse_combo(spec: str) -> tuple[Mod, str]:
+    if spec == " ":
+        spec = "space"
+    if spec == "+" or spec.endswith("++"):  # the plus key itself: "+", "ctrl++"
+        spec = spec[:-1] + "plus"
     parts = [p.strip() for p in spec.split("+") if p.strip()]
     if not parts:
         raise ValueError(f"empty key spec: {spec!r}")
@@ -146,65 +200,135 @@ def _parse_combo(spec: str) -> tuple[Mod, str]:
     # preserve case so "A" works as the shifted form of "a".
     if len(key) != 1:
         key = key.lower()
-    return mods, key
+    if key == "backtab":
+        return mods | Mod.SHIFT, "tab"
+    return mods, _CHAR_NAMES.get(key, key)
 
 
-def encode_key(spec: str) -> bytes:
+def encode_key(spec: str, *, kitty_flags: int = 0, app_cursor: bool = False) -> bytes:
     """Encode a single key spec like ``"ctrl+shift+f5"`` or ``"enter"``.
 
-    For single printable characters with no modifiers, returns the UTF-8
-    bytes of the character. With ``ctrl``, maps to the corresponding
-    control byte (``ctrl+a`` → ``\\x01``). With ``alt``, prefixes ESC.
+    ``kitty_flags`` are the kitty keyboard protocol flags the app has
+    enabled (0 = legacy xterm encoding). With event reporting on, the
+    result includes the key release, as a real key press would.
+    ``app_cursor`` selects the DECCKM form of unmodified arrows/home/end.
     """
     mods, key = _parse_combo(spec)
-    # Single printable character — common case for ctrl+letter, alt+letter.
-    if len(key) == 1:
-        ch = key
-        if mods == Mod.NONE:
-            return ch.encode("utf-8")
-        if mods == Mod.SHIFT:
-            return ch.upper().encode("utf-8")
-        if mods == Mod.CTRL and "a" <= ch <= "z":
-            return bytes([ord(ch) - ord("a") + 1])
-        if mods == (Mod.CTRL | Mod.SHIFT) and "a" <= ch <= "z":
-            # Most terminals collapse ctrl+shift+letter to ctrl+letter; we
-            # follow that convention since the disambiguating kitty
-            # protocol is out of scope for v0.1.
-            return bytes([ord(ch) - ord("a") + 1])
-        if mods == Mod.ALT:
-            return ESC + ch.encode("utf-8")
-        if mods == (Mod.ALT | Mod.SHIFT):
-            return ESC + ch.upper().encode("utf-8")
-        if mods == (Mod.ALT | Mod.CTRL) and "a" <= ch <= "z":
-            return ESC + bytes([ord(ch) - ord("a") + 1])
-        raise ValueError(f"unsupported modifier combo for char {ch!r}: {mods!r}")
-
-    if key not in _NAMED_KEYS:
+    if len(key) != 1 and key not in _NAMED_KEYS:
         raise ValueError(f"unknown key name: {key!r}")
+    if kitty_flags:
+        return _encode_kitty(mods, key, kitty_flags, app_cursor)
+    return _encode_legacy(mods, key, app_cursor)
+
+
+def is_ambiguous_in_legacy(spec: str) -> bool:
+    """True if legacy encoding can't tell this combo from the plainer key."""
+    mods, key = _parse_combo(spec)
+    if len(key) == 1:
+        return Mod.CTRL in mods and (Mod.SHIFT in mods or key.isupper())
+    if key in ("enter", "return"):
+        return bool(mods & (Mod.SHIFT | Mod.CTRL))
+    return key == "tab" and Mod.CTRL in mods
+
+
+def _encode_legacy(mods: Mod, key: str, app_cursor: bool) -> bytes:
+    if len(key) == 1:
+        if Mod.SHIFT in mods:
+            key = _US_SHIFTED.get(key, key.upper())
+        prefix = ESC if Mod.ALT in mods else b""
+        if Mod.META in mods:
+            raise ValueError(f"terminals don't send meta/cmd with {key!r}")
+        if Mod.CTRL not in mods:
+            return prefix + key.encode("utf-8")
+        lower = key.lower()
+        if "a" <= lower <= "z":
+            # Terminals collapse ctrl+shift+letter to ctrl+letter unless the
+            # app opted into the kitty protocol.
+            return prefix + bytes([ord(lower) - ord("a") + 1])
+        if key in _CTRL_CHARS:
+            return prefix + bytes([_CTRL_CHARS[key]])
+        raise ValueError(f"ctrl+{key} has no legacy terminal encoding")
 
     base = _NAMED_KEYS[key]
     if mods == Mod.NONE:
+        if app_cursor and key in _CSI_LETTER_FINALS:
+            return SS3 + _CSI_LETTER_FINALS[key]
         return base
 
     # Apply xterm-style modifier encoding to named keys.
-    param = _xterm_modifier_param(mods)
+    param = str(_xterm_modifier_param(mods)).encode()
     if key in _CSI_LETTER_FINALS:
-        return CSI + b"1;" + str(param).encode() + _CSI_LETTER_FINALS[key]
+        return CSI + b"1;" + param + _CSI_LETTER_FINALS[key]
     if key in _CSI_TILDE_NUMS:
-        n = _CSI_TILDE_NUMS[key]
-        return CSI + str(n).encode() + b";" + str(param).encode() + b"~"
+        return CSI + str(_CSI_TILDE_NUMS[key]).encode() + b";" + param + b"~"
     if key in _CSI_F1_F4_FINALS:
-        return CSI + b"1;" + str(param).encode() + _CSI_F1_F4_FINALS[key]
-    # Fallback for things like ctrl+enter, ctrl+tab, ctrl+space — terminals
-    # disagree. We mirror crossterm's defaults: ctrl+space → NUL, ctrl+enter
-    # is sent as plain CR by most terminals (so just emit base).
-    if key == "space" and mods == Mod.CTRL:
-        return b"\x00"
-    if key == "backspace" and mods == Mod.CTRL:
-        return b"\x08"
-    if key == "tab" and mods == Mod.SHIFT:
-        return CSI + b"Z"
-    return base
+        return CSI + b"1;" + param + _CSI_F1_F4_FINALS[key]
+
+    # enter, tab, space, escape, backspace: alt prefixes ESC, and only a few
+    # ctrl/shift combinations have a form of their own.
+    if key == "space" and Mod.CTRL in mods:
+        base = b"\x00"
+    elif key == "backspace" and Mod.CTRL in mods:
+        base = b"\x08"
+    elif key == "tab" and Mod.SHIFT in mods:
+        base = CSI + b"Z"
+    return ESC + base if Mod.ALT in mods else base
+
+
+def _encode_kitty(mods: Mod, key: str, flags: int, app_cursor: bool) -> bytes:
+    """Encode per https://sw.kovidgoyal.net/kitty/keyboard-protocol/."""
+    all_keys = bool(flags & KITTY_ALL_KEYS)
+    text = ""
+    alternate = ""
+    if len(key) == 1:
+        unshifted = _US_UNSHIFTED.get(key, key.lower())
+        if unshifted != key:
+            mods |= Mod.SHIFT
+        if Mod.SHIFT in mods:
+            alternate = _US_SHIFTED.get(unshifted, unshifted.upper())
+        if not mods & ~Mod.SHIFT:
+            text = alternate or unshifted
+        number, final = str(ord(unshifted)), "u"
+    elif key in _KITTY_CODES:
+        if key == "space" and not mods & ~Mod.SHIFT:
+            text = " "
+        number, final = str(_KITTY_CODES[key]), "u"
+    elif key in _CSI_TILDE_NUMS:
+        number, final = str(_CSI_TILDE_NUMS[key]), "~"
+    elif key == "f3":  # CSI R would clash with the cursor position report
+        number, final = "13", "~"
+    else:
+        number, final = "1", (_CSI_LETTER_FINALS | _CSI_F1_F4_FINALS)[key].decode()
+
+    param = _xterm_modifier_param(mods)
+
+    def sequence(event: int) -> bytes:
+        if final not in "u~" and param == 1 and event == 1:
+            return CSI + final.encode()
+        code = number
+        if alternate and flags & KITTY_ALTERNATE_KEYS:
+            code += f":{ord(alternate)}"
+        modifier = f"{param}:{event}" if event != 1 else str(param)
+        associated = str(ord(text)) if text and flags & KITTY_TEXT and event == 1 else ""
+        out = code
+        if associated:
+            out += f";{modifier if param != 1 else ''};{associated}"
+        elif modifier != "1":
+            out += f";{modifier}"
+        return f"\x1b[{out}{final}".encode()
+
+    # Unless every key is reported as an escape code, text keys and plain
+    # enter/tab/backspace keep their legacy bytes.
+    legacy_control = key in ("enter", "return", "tab", "backspace") and not mods
+    if not all_keys and (text or legacy_control):
+        press = text.encode("utf-8") if text else _NAMED_KEYS[key]
+    elif not flags & (KITTY_DISAMBIGUATE | KITTY_ALL_KEYS):
+        press = _encode_legacy(mods, key, app_cursor)
+    else:
+        press = sequence(1)
+    if not flags & KITTY_EVENT_TYPES or (legacy_control and not all_keys):
+        return press
+    return press + sequence(3)
 
 
 def _xterm_modifier_param(mods: Mod) -> int:
@@ -237,6 +361,7 @@ WHEEL_UP = MouseButton(64)
 WHEEL_DOWN = MouseButton(65)
 WHEEL_LEFT = MouseButton(66)
 WHEEL_RIGHT = MouseButton(67)
+NO_BUTTON = MouseButton(3)  # motion with nothing held down (hover)
 
 _BUTTON_ALIASES: Final[dict[str, MouseButton]] = {
     "left": LEFT,
@@ -258,6 +383,16 @@ def resolve_button(button: str | MouseButton) -> MouseButton:
     if b is None:
         raise ValueError(f"unknown mouse button: {button!r}")
     return b
+
+
+def resolve_modifiers(names: tuple[str, ...]) -> Mod:
+    mods = Mod.NONE
+    for name in names:
+        mod = _MOD_ALIASES.get(name.lower())
+        if mod is None:
+            raise ValueError(f"unknown modifier {name!r}")
+        mods |= mod
+    return mods
 
 
 def _mouse_modifier_bits(mods: Mod) -> int:
@@ -286,12 +421,7 @@ def encode_mouse(
     layer accepts 0-based coordinates and adds 1 before calling here.
     """
     btn = resolve_button(button)
-    if isinstance(modifiers, tuple):
-        mods = Mod.NONE
-        for m in modifiers:
-            mods |= _parse_combo(m)[0] if "+" in m else (_MOD_ALIASES.get(m.lower()) or Mod.NONE)
-    else:
-        mods = modifiers
+    mods = resolve_modifiers(modifiers) if isinstance(modifiers, tuple) else modifiers
     cb = btn.code | _mouse_modifier_bits(mods)
     if motion:
         cb |= 32

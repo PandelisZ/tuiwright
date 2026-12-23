@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 
 # ---------------------------------------------------------------------------
 # Action representation
@@ -31,7 +31,7 @@ class RecordedAction:
     """
 
     kind: str
-    data: dict[str, object] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -41,7 +41,7 @@ class RecordedAction:
 # Sequences that decode to a single named key with no modifiers. Ordered
 # by length descending so the matcher tries the longest possible match
 # first.
-_NAMED_SEQUENCES: Final[list[tuple[bytes, str]]] = sorted(
+_NAMED_SEQUENCES: Final[list[tuple[bytes, str | None]]] = sorted(
     [
         (b"\x1b[15~", "f5"),
         (b"\x1b[17~", "f6"),
@@ -84,11 +84,30 @@ _NAMED_SEQUENCES: Final[list[tuple[bytes, str]]] = sorted(
 # the match to start at ``pos``; ``^`` would force it to start at
 # position 0 of the whole bytes object, which breaks mid-stream matches.
 _CSI_MOD_LETTER_RE: Final[re.Pattern[bytes]] = re.compile(
-    rb"\x1b\[1;(\d+)([A-HPQRS])"
+    rb"\x1b\[1;(\d+)(?::(\d))?([A-HPQRS])"
 )
 _CSI_MOD_TILDE_RE: Final[re.Pattern[bytes]] = re.compile(
-    rb"\x1b\[(\d+);(\d+)~"
+    rb"\x1b\[(\d+);(\d+)(?::(\d))?~"
 )
+
+# Kitty keyboard protocol: ``CSI code[:shifted[:base]] [; mods[:event]] [; text] u``.
+# The two patterns above also accept its ``:event`` suffix.
+_KITTY_RE: Final[re.Pattern[bytes]] = re.compile(
+    rb"\x1b\[(\d+)(?::(\d*))?(?::\d*)?(?:;(\d*)(?::(\d))?)?(?:;[\d:]*)?u"
+)
+_KITTY_RELEASE: Final[bytes] = b"3"
+_KITTY_NAMES: Final[dict[int, str]] = {
+    9: "tab",
+    13: "enter",
+    27: "escape",
+    32: "space",
+    127: "backspace",
+    57414: "enter",  # keypad
+    **{57376 + n - 13: f"f{n}" for n in range(13, 21)},
+}
+# Private-use codepoints from here on are lone modifiers, media keys, etc.
+_KITTY_PRIVATE_USE: Final[range] = range(0xE000, 0xF900)
+_KITTY_MOD_BITS: Final[int] = 0b1111  # drops caps/num lock, hyper, meta
 
 # Reverse of _CSI_LETTER_FINALS in _input.py.
 _LETTER_TO_NAME: Final[dict[bytes, str]] = {
@@ -181,6 +200,23 @@ def _mouse_modifiers(cb: int) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _decode_kitty(m: re.Match[bytes]) -> tuple[str, str]:
+    """Return ``(typed text, key spec)``; at most one is non-empty."""
+    code = int(m.group(1))
+    bits = (int(m.group(3) or 1) - 1) & _KITTY_MOD_BITS
+    if m.group(4) == _KITTY_RELEASE:
+        return "", ""
+    if code not in _KITTY_NAMES and code in _KITTY_PRIVATE_USE:
+        return "", ""
+    char = chr(code)
+    plain = bits & ~1 == 0  # nothing but shift
+    if plain and code >= 32 and code != 127 and code not in _KITTY_PRIVATE_USE:
+        if bits & 1:
+            char = chr(int(m.group(2))) if m.group(2) else char.upper()
+        return char, ""
+    return "", _modifier_string(bits + 1) + _KITTY_NAMES.get(code, char)
+
+
 # ---------------------------------------------------------------------------
 # Mouse event aggregation
 # ---------------------------------------------------------------------------
@@ -212,7 +248,7 @@ def _coalesce_mouse(events: list[_MouseEvent]) -> RecordedAction:
     last = events[-1]
     # Wheel events arrive as a single "M" press with no release.
     if first.cb in _MOUSE_WHEEL_NAMES and len(events) == 1:
-        direction = "down" if first.cb == 65 else "up"
+        direction = _MOUSE_WHEEL_NAMES[first.cb].removeprefix("wheel_")
         return RecordedAction(
             "scroll",
             {
@@ -330,13 +366,30 @@ def decode_input_stream(data: bytes) -> list[RecordedAction]:
             i = m.end()
             continue
 
+        # --- Kitty keyboard protocol ----------------------------------------
+        mkitty = _KITTY_RE.match(data, i)
+        if mkitty:
+            i = mkitty.end()
+            char, key = _decode_kitty(mkitty)
+            if char or key:
+                flush_mouse()
+            if char:
+                text_buf.append(char)
+            elif key:
+                flush_text()
+                out.append(RecordedAction("press", {"key": key}))
+            continue
+
         # --- CSI with modifier param ----------------------------------------
         mcsi = _CSI_MOD_LETTER_RE.match(data, i)
         if mcsi:
             flush_text()
             flush_mouse()
             param = int(mcsi.group(1))
-            letter = mcsi.group(2)
+            if mcsi.group(2) == _KITTY_RELEASE:
+                i = mcsi.end()
+                continue
+            letter = mcsi.group(3)
             name = _LETTER_TO_NAME.get(letter)
             if name:
                 out.append(RecordedAction("press", {"key": _modifier_string(param) + name}))
@@ -350,6 +403,9 @@ def decode_input_stream(data: bytes) -> list[RecordedAction]:
             flush_mouse()
             num = int(mtilde.group(1))
             param = int(mtilde.group(2))
+            if mtilde.group(3) == _KITTY_RELEASE:
+                i = mtilde.end()
+                continue
             name = _TILDE_NUM_TO_NAME.get(num)
             if name:
                 out.append(RecordedAction("press", {"key": _modifier_string(param) + name}))

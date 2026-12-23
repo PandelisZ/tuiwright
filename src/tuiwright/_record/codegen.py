@@ -55,7 +55,7 @@ class CastHeader:
 @dataclass
 class CastEvent:
     time: float
-    kind: str   # "i" | "o" | "m"
+    kind: str   # "i" | "o" | "m" | "r"
     data: str   # text payload; we re-encode to bytes when needed
 
 
@@ -113,8 +113,7 @@ from __future__ import annotations
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from tuiwright import TuiSession
-from tuiwright._snapshot import ScreenSnapshotExtension
+from tuiwright import ScreenSnapshotExtension, TuiSession
 
 pytestmark = pytest.mark.asyncio
 '''
@@ -182,6 +181,11 @@ def _build_steps(
     first_settle_emitted = False
     snapshot_counter = 0
 
+    def settle() -> None:
+        code = f"await tui.wait_for_stable(quiet_ms={settle_ms})"
+        if not steps or steps[-1].code != code:
+            steps.append(_Step(code))
+
     # Helper to flush the pending output buffer as a wait_for_*.
     def emit_wait_for(after_chunk: bool) -> None:
         nonlocal last_screen_text, first_settle_emitted
@@ -194,7 +198,7 @@ def _build_steps(
         if new_text:
             steps.append(_Step(f'await tui.wait_for_text({_pyrepr(new_text)})'))
         else:
-            steps.append(_Step(f"await tui.wait_for_stable(quiet_ms={settle_ms})"))
+            settle()
         if not first_settle_emitted:
             first_settle_emitted = True
         last_screen_text = current
@@ -213,13 +217,20 @@ def _build_steps(
                 steps.append(_Step(_render_action(action, style=style)))
             continue
 
+        if ev.kind == "r":
+            emit_wait_for(after_chunk=False)
+            new_cols, _, new_rows = ev.data.partition("x")
+            emulator.resize(int(new_cols), int(new_rows))
+            steps.append(_Step(f"await tui.resize({int(new_cols)}, {int(new_rows)})"))
+            continue
+
         if ev.kind == "m":
             # Drain output first so the snapshot reflects the latest state.
             emit_wait_for(after_chunk=True)
             label = ev.data.strip() or f"checkpoint_{snapshot_counter}"
             label = _sanitise_label(label)
             snapshot_counter += 1
-            steps.append(_Step(f"await tui.wait_for_stable(quiet_ms={settle_ms})"))
+            settle()
             steps.append(
                 _Step(
                     f"assert tui.screen == snapshot("
@@ -229,7 +240,7 @@ def _build_steps(
 
     # Final drain.
     emit_wait_for(after_chunk=True)
-    steps.append(_Step(f"await tui.wait_for_stable(quiet_ms={settle_ms})"))
+    settle()
     return steps
 
 
@@ -317,6 +328,8 @@ def _pick_wait_text(prev: str, current: str) -> str | None:
     for line in new_lines:
         for word_run in _word_runs(line):
             wr = word_run.strip()
+            if wr in prev:
+                continue  # already visible, so waiting for it proves nothing
             if _WAIT_TEXT_MIN_LEN <= len(wr) <= _WAIT_TEXT_MAX_LEN:
                 score = sum(1 for c in wr if c.isalnum() or c == " ") / max(1, len(wr))
                 candidates.append((score, wr))

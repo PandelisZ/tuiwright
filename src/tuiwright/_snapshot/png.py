@@ -1,9 +1,7 @@
-"""syrupy extension for PNG snapshots, with PIL-based pixel-diff reporting.
+"""syrupy extension for PNG snapshots, compared pixel by pixel.
 
 Accepts raw ``bytes`` (assumed PNG) or paths. Comparison uses
-``pixelmatch`` with a configurable threshold; on mismatch, writes
-``expected.png``, ``actual.png``, and ``diff.png`` next to the snapshot
-for human review and trace-viewer embedding.
+``pixelmatch`` with a configurable threshold.
 """
 
 from __future__ import annotations
@@ -58,6 +56,8 @@ class PNGSnapshotExtension(SingleFileSnapshotExtension):
     ) -> bool:
         if serialized_data == snapshot_data:
             return True
+        if isinstance(serialized_data, str) or isinstance(snapshot_data, str):
+            return False
         # Pixel-tolerant compare.
         try:
             actual = Image.open(io.BytesIO(serialized_data)).convert("RGBA")

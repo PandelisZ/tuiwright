@@ -18,12 +18,14 @@ import signal
 import struct
 import termios
 import tty
-from collections.abc import Awaitable, Callable
-from typing import Final
+from collections.abc import Callable
+from typing import Final, Literal
 
-from ptyprocess import PtyProcess
+from ptyprocess import PtyProcess, PtyProcessError  # type: ignore[import-untyped]
 
 _READ_CHUNK: Final[int] = 65536
+_REAP_INTERVAL: Final[float] = 0.05  # how often we check whether the child died
+_WRITE_RETRY: Final[float] = 0.002  # backoff while the child isn't reading input
 
 ByteListener = Callable[[bytes], None]
 
@@ -31,7 +33,7 @@ ByteListener = Callable[[bytes], None]
 class PtyTransport:
     """Async wrapper around a child process running under a PTY.
 
-    Listeners registered via :meth:`add_listener` are invoked synchronously
+    Listeners registered via ``add_listener`` are invoked synchronously
     on the event loop thread each time a chunk of output bytes arrives.
     They MUST NOT block — push work to a task if needed.
     """
@@ -43,6 +45,11 @@ class PtyTransport:
         self._listeners: list[ByteListener] = []
         self._exited: asyncio.Event = asyncio.Event()
         self._exit_status: int | None = None
+        self._reap_timer: asyncio.TimerHandle | None = None
+        self._outbox = bytearray()
+        self._write_timer: asyncio.TimerHandle | None = None
+        self._drained: asyncio.Event = asyncio.Event()
+        self._drained.set()
 
     # -- lifecycle ------------------------------------------------------
 
@@ -77,11 +84,16 @@ class PtyTransport:
         # what we write is exactly what the child reads.
         _set_raw_mode(self._fd)
         self._loop.add_reader(self._fd, self._on_readable)
+        self._schedule_reap(_REAP_INTERVAL)
 
     async def stop(self, *, timeout: float = 2.0) -> int:
-        """Graceful stop: SIGTERM, wait up to ``timeout``, then SIGKILL."""
+        """Graceful stop: SIGTERM, wait up to ``timeout``, then SIGKILL.
+
+        Returns the exit status, or 0 if it was our signal that ended it.
+        """
         if self._proc is None:
             return self._exit_status or 0
+        ours = not self._exited.is_set()
         if not self._exited.is_set():
             try:
                 self._proc.kill(signal.SIGTERM)
@@ -99,7 +111,8 @@ class PtyTransport:
                 except TimeoutError:
                     pass
         self._teardown()
-        return self._exit_status or 0
+        status = self._exit_status or 0
+        return 0 if ours and status < 0 else status
 
     # -- listeners ------------------------------------------------------
 
@@ -115,21 +128,39 @@ class PtyTransport:
     # -- IO -------------------------------------------------------------
 
     def write_bytes(self, data: bytes) -> None:
+        """Queue ``data`` for the child without ever blocking the event loop.
+
+        The kernel only buffers a few KB per PTY, so a large paste has to
+        be fed in as the child reads. Await ``drain`` to wait for that.
+        Input for a child that already exited is discarded.
+        """
         if self._proc is None or self._fd < 0:
             raise RuntimeError("PtyTransport not running")
-        # PTYs may report partial writes under pressure; loop until done.
-        view = memoryview(data)
-        total = 0
-        while total < len(view):
+        if self._exited.is_set():
+            return
+        self._outbox += data
+        self._drained.clear()
+        if self._write_timer is None:
+            self._flush_outbox()
+
+    async def drain(self) -> None:
+        """Wait until the child's terminal has accepted all queued input."""
+        await self._drained.wait()
+
+    def _flush_outbox(self) -> None:
+        self._write_timer = None
+        while self._outbox and self._fd >= 0 and not self._exited.is_set():
             try:
-                n = os.write(self._fd, view[total:])
+                written = os.write(self._fd, self._outbox)
             except BlockingIOError:
-                # The PTY's input buffer is full; yield briefly via the loop.
-                # In practice this is rare for keyboard-rate input.
-                continue
-            if n <= 0:
+                assert self._loop is not None
+                self._write_timer = self._loop.call_later(_WRITE_RETRY, self._flush_outbox)
+                return
+            except OSError:  # the child is gone; the reaper reports it
                 break
-            total += n
+            del self._outbox[:written]
+        self._outbox.clear()
+        self._drained.set()
 
     def resize(self, cols: int, rows: int) -> None:
         if self._proc is None or self._fd < 0:
@@ -148,57 +179,89 @@ class PtyTransport:
 
     @property
     def exit_status(self) -> int | None:
+        """Exit code, ``-N`` if killed by signal N, None while running."""
         return self._exit_status
 
-    def wait_exit(self) -> Awaitable[None]:
-        return self._exited.wait()
+    async def wait_exit(self) -> None:
+        await self._exited.wait()
 
     # -- internals ------------------------------------------------------
 
     def _on_readable(self) -> None:
+        if self._read_chunk() == "eof":
+            # The terminal closed, but the child may still be shutting down.
+            self._remove_reader()
+            self._schedule_reap(0)
+
+    def _read_chunk(self) -> Literal["data", "empty", "eof"]:
         if self._fd < 0:
-            return
+            return "eof"
         try:
             chunk = os.read(self._fd, _READ_CHUNK)
         except BlockingIOError:
-            return
+            return "empty"
         except OSError as exc:
             # EIO is the normal "child closed the PTY" signal on Linux/macOS.
             if exc.errno in (errno.EIO, errno.EBADF):
-                self._on_child_exit()
-                return
+                return "eof"
             raise
         if not chunk:
-            self._on_child_exit()
-            return
+            return "eof"
         for listener in list(self._listeners):
             listener(chunk)
+        return "data"
 
-    def _on_child_exit(self) -> None:
-        if self._exited.is_set():
+    def _schedule_reap(self, delay: float) -> None:
+        assert self._loop is not None
+        if self._reap_timer is not None:
+            self._reap_timer.cancel()
+        self._reap_timer = self._loop.call_later(delay, self._reap)
+
+    def _reap(self) -> None:
+        """Notice the child exiting.
+
+        EOF alone isn't enough: a daemon the child left behind can hold the
+        terminal open, and a child can close its terminal before exiting.
+        """
+        self._reap_timer = None
+        if self._proc is None or self._exited.is_set():
             return
+        try:
+            if self._proc.isalive():
+                self._schedule_reap(_REAP_INTERVAL)
+                return
+            signalled = self._proc.signalstatus
+            self._exit_status = -signalled if signalled else self._proc.exitstatus or 0
+        except PtyProcessError:
+            self._exit_status = -1  # somebody else reaped it; status unknown
+        # Collect output that raced with the exit. Bounded, because a daemon
+        # that inherited the terminal could keep writing forever.
+        for _ in range(64):
+            if self._read_chunk() != "data":
+                break
+        self._remove_reader()
+        self._outbox.clear()
+        self._drained.set()
+        self._exited.set()
+
+    def _remove_reader(self) -> None:
         if self._loop is not None and self._fd >= 0:
             try:
                 self._loop.remove_reader(self._fd)
             except (ValueError, OSError):
                 pass
-        if self._proc is not None:
-            try:
-                self._proc.wait()
-                self._exit_status = self._proc.exitstatus or 0
-            except OSError:
-                self._exit_status = -1
-        self._exited.set()
 
     # -- module-level helpers ------------------------------------------
 
     def _teardown(self) -> None:
-        if self._loop is not None and self._fd >= 0:
-            try:
-                self._loop.remove_reader(self._fd)
-            except (ValueError, OSError):
-                pass
+        self._remove_reader()
+        for timer in (self._reap_timer, self._write_timer):
+            if timer is not None:
+                timer.cancel()
+        self._drained.set()
         if self._proc is not None:
+            if self._exited.is_set():
+                self._proc.delayafterclose = 0  # nothing left to wait for
             try:
                 self._proc.close(force=True)
             except OSError:
@@ -208,15 +271,23 @@ class PtyTransport:
 
 
 def _set_raw_mode(fd: int) -> None:
-    """Configure the PTY's line discipline to pass bytes through verbatim.
+    """Configure the PTY's line discipline to pass input through verbatim.
 
-    ``tty.setraw`` does what we want — clears ECHO, ICANON, IXON,
-    ICRNL, etc. — but is normally called on a controlling terminal.
+    ``tty.setraw`` does what we want for input — clears ECHO, ICANON,
+    IXON, ICRNL, etc. — but is normally called on a controlling terminal.
     It works on a PTY master too because the kernel applies the line
     discipline between master and slave.
+
+    Output processing stays on, as in any real terminal: programs that
+    print plain lines (including a TUI after it restores the terminal) rely
+    on the kernel turning ``\\n`` into ``\\r\\n``. Full-screen apps turn it
+    off themselves.
     """
     try:
         tty.setraw(fd, termios.TCSANOW)
+        attrs = termios.tcgetattr(fd)
+        attrs[1] |= termios.OPOST | termios.ONLCR
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
     except termios.error:
         # If the fd isn't a TTY (rare — we just opened it from ptyprocess),
         # there's nothing to configure. Silent best-effort.

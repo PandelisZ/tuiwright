@@ -5,14 +5,13 @@ installing the package is enough — no ``conftest.py`` boilerplate needed.
 
 Usage in tests::
 
-    async def test_thing(tui, snapshot):
+    async def test_thing(tui, screen_snapshot):
         await tui.start("myapp")
         await tui.wait_for_text("Ready")
-        assert tui.screen == snapshot(extension_class=ScreenSnapshotExtension)
+        assert tui.screen == screen_snapshot
 
-The ``snapshot`` fixture comes from syrupy; pass ``extension_class``
-explicitly to choose between cell-grid (``ScreenSnapshotExtension``) and
-PNG (``PNGSnapshotExtension``).
+``screen_snapshot`` is syrupy's ``snapshot`` with the cell-grid extension
+applied; use ``snapshot(extension_class=PNGSnapshotExtension)`` for pixels.
 
 CLI flags:
   --tui-trace=on|retain-on-failure|off  (default: retain-on-failure)
@@ -25,17 +24,25 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any
 
 import pytest
 import pytest_asyncio
+from syrupy.assertion import SnapshotAssertion
 
 from tuiwright._snapshot import PNGSnapshotExtension, ScreenSnapshotExtension
-from tuiwright.session import TuiConfig, TuiSession
+from tuiwright.session import TuiConfig, TuiSession, TuiTimeoutError
 
-if TYPE_CHECKING:
-    pass
+_SESSIONS: pytest.StashKey[list[TuiSession]] = pytest.StashKey()
 
+# @pytest.mark.tui keyword -> TuiConfig field.
+_MARKER_FIELDS = {
+    "cols": "cols",
+    "rows": "rows",
+    "timeout": "default_timeout",
+    "strict_mouse": "strict_mouse",
+    "answer_queries": "answer_queries",
+}
 
 _TRACE_MODES = ("on", "retain-on-failure", "off")
 
@@ -81,7 +88,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "tui(cols=80, rows=24, timeout=5.0, strict_mouse=False): "
+        "tui(cols=80, rows=24, timeout=5.0, strict_mouse=False, answer_queries=True): "
         "configure the tui session for this test",
     )
 
@@ -101,10 +108,14 @@ def tui_config(request: pytest.FixtureRequest) -> TuiConfig:
     )
     marker = request.node.get_closest_marker("tui")
     if marker is not None:
-        for key in ("cols", "rows", "default_timeout", "strict_mouse"):
-            marker_key = "timeout" if key == "default_timeout" else key
-            if marker_key in marker.kwargs:
-                setattr(cfg, key, marker.kwargs[marker_key])
+        unknown = sorted(set(marker.kwargs) - set(_MARKER_FIELDS))
+        if unknown or marker.args:
+            raise pytest.UsageError(
+                f"@pytest.mark.tui got unsupported arguments {[*marker.args, *unknown]}; "
+                f"expected keywords {', '.join(_MARKER_FIELDS)}"
+            )
+        for name, value in marker.kwargs.items():
+            setattr(cfg, _MARKER_FIELDS[name], value)
     return cfg
 
 
@@ -120,6 +131,7 @@ async def tui(
     cast_target = Path(trace_dir) if trace_dir else tmp_path
     tui_config.cast_dir = cast_target
     session = TuiSession(tui_config)
+    request.node.stash.setdefault(_SESSIONS, []).append(session)
     try:
         yield session
     finally:
@@ -143,6 +155,7 @@ async def tui_factory(
     def make() -> TuiSession:
         s = TuiSession(TuiConfig(**vars(tui_config)))
         sessions.append(s)
+        request.node.stash.setdefault(_SESSIONS, []).append(s)
         return s
 
     try:
@@ -151,6 +164,12 @@ async def tui_factory(
         for s in sessions:
             await s.stop()
             _handle_cast_retention(request, s, trace_mode)
+
+
+@pytest.fixture
+def screen_snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
+    """``snapshot`` preconfigured for screens: ``tui.screen == screen_snapshot``."""
+    return snapshot.use_extension(ScreenSnapshotExtension)
 
 
 # -----------------------------------------------------------------------
@@ -167,8 +186,8 @@ def _handle_cast_retention(
     if mode == "on":
         return  # leave wherever it was written
     # retain-on-failure (default)
-    rep = getattr(request.node, "rep_call", None)
-    if rep is not None and rep.failed:
+    reports = (getattr(request.node, f"rep_{when}", None) for when in ("setup", "call"))
+    if any(rep is not None and rep.failed for rep in reports):
         return
     _safe_unlink(session._cast_path)  # type: ignore[attr-defined]
 
@@ -183,10 +202,20 @@ def _safe_unlink(p: Path | None) -> None:
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Any:
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+    if not rep.failed or rep.when == "teardown":
+        return
+    # Fixtures are still alive here, so this is what the terminal looked like
+    # at the moment of failure. Wait errors already carry it.
+    if call.excinfo is not None and call.excinfo.errisinstance(TuiTimeoutError):
+        return
+    started = [s for s in item.stash.get(_SESSIONS, []) if s._argv]
+    for i, session in enumerate(started):
+        name = "tuiwright session" + (f" {i + 1}" if len(started) > 1 else "")
+        rep.sections.append((name, session._describe()))
 
 
 # -----------------------------------------------------------------------
@@ -198,6 +227,7 @@ __all__ = [
     "ScreenSnapshotExtension",
     "TuiConfig",
     "TuiSession",
+    "screen_snapshot",
     "tui",
     "tui_config",
     "tui_factory",

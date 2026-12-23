@@ -11,7 +11,8 @@ from the top of the visible viewport; cols count from the left.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ class Color:
 
     @property
     def is_default(self) -> bool:
+        """Whether this is the terminal's own colour, not one the app set."""
         return self.name == "default" and self.rgb is None
 
 
@@ -59,7 +61,11 @@ _DEFAULT_COLOR = Color()
 
 @dataclass(frozen=True, slots=True)
 class Cell:
-    """A single rendered terminal cell."""
+    """A single rendered terminal cell.
+
+    A wide character (CJK, emoji) occupies two cells: the first holds the
+    character and the second has ``char == ""``.
+    """
 
     char: str = " "
     fg: Color = _DEFAULT_COLOR
@@ -72,6 +78,7 @@ class Cell:
     blink: bool = False
 
     def has_default_attrs(self) -> bool:
+        """Whether the cell has no colour or style."""
         return (
             self.fg.is_default
             and self.bg.is_default
@@ -108,13 +115,11 @@ class Screen:
 
     @classmethod
     def from_emulator(cls, emu: Emulator) -> Screen:
-        from tuiwright._emulator import Emulator as _Emu  # noqa: F401
-
         pyte_cells = emu.cells()
         rows = tuple(
             tuple(
                 Cell(
-                    char=pc.data or " ",
+                    char=pc.data,
                     fg=Color.from_pyte(pc.fg),
                     bg=Color.from_pyte(pc.bg),
                     bold=bool(pc.bold),
@@ -146,34 +151,81 @@ class Screen:
         return "\n".join(self.row(i) for i in range(self.rows))
 
     def row(self, i: int) -> str:
+        """One row as text, without trailing spaces."""
         return "".join(c.char for c in self.cells[i]).rstrip()
 
     def row_padded(self, i: int) -> str:
+        """One row as text, padded to the full width."""
         return "".join(c.char for c in self.cells[i])
 
     def cell(self, row: int, col: int) -> Cell:
+        """The cell at a position, counted from 0."""
         return self.cells[row][col]
 
     # -- search --------------------------------------------------------
 
     def find(self, needle: str | re.Pattern[str], *, regex: bool = False) -> list[Position]:
-        pattern = needle if isinstance(needle, re.Pattern) else (
-            re.compile(needle) if regex else re.compile(re.escape(needle))
-        )
-        out: list[Position] = []
-        for r in range(self.rows):
-            for m in pattern.finditer(self.row_padded(r)):
-                out.append(Position(r, m.start()))
-        return out
+        """Every match, as the position of its first cell."""
+        pattern = compile_needle(needle, regex=regex)
+        return [
+            Position(r, start)
+            for r, row in enumerate(self.cells)
+            for start, _ in _match_columns(row, pattern)
+        ]
 
     def row_containing(
         self, needle: str | re.Pattern[str], *, regex: bool = False
     ) -> int | None:
+        """Index of the first row containing the text, or None."""
         hits = self.find(needle, regex=regex)
         return hits[0].row if hits else None
 
     def contains(self, needle: str | re.Pattern[str], *, regex: bool = False) -> bool:
+        """Whether the text appears within a single row."""
         return bool(self.find(needle, regex=regex))
+
+    # -- comparison ----------------------------------------------------
+
+    def mask(
+        self, needle: str | re.Pattern[str], *, regex: bool = False, char: str = "X"
+    ) -> Screen:
+        """A copy with every match overwritten by ``char``.
+
+        Use it to hide ids, clocks and versions before snapshotting::
+
+            assert tui.screen.mask(r"(?<=thread )[0-9a-f]{8}", regex=True) == screen_snapshot
+        """
+        if len(char) != 1:
+            raise ValueError(f"mask char must be a single character, got {char!r}")
+        pattern = compile_needle(needle, regex=regex)
+        rows = []
+        for row in self.cells:
+            hits = {c for start, end in _match_columns(row, pattern) for c in range(start, end)}
+            rows.append(
+                tuple(replace(cell, char=char) if c in hits else cell for c, cell in enumerate(row))
+                if hits
+                else row
+            )
+        return replace(self, cells=tuple(rows))
+
+    def diff(self, other: Screen) -> str:
+        """What changed between this screen and a later one, row by row.
+
+        Returns ``""`` if the grids are identical. Rows whose text matches
+        but whose colours or attributes differ are reported as such.
+        """
+        if (self.rows, self.cols) != (other.rows, other.cols):
+            return f"size: {self.cols}x{self.rows} -> {other.cols}x{other.rows}"
+        out: list[str] = []
+        for r, (before, after) in enumerate(zip(self.cells, other.cells, strict=True)):
+            if before == after:
+                continue
+            if self.row(r) != other.row(r):
+                out += [f"row {r}:", f"  - {self.row(r)}", f"  + {other.row(r)}"]
+            else:
+                cols = [c for c in range(self.cols) if before[c] != after[c]]
+                out.append(f"row {r}: style changed in columns {cols[0]}-{cols[-1]}")
+        return "\n".join(out)
 
     # -- regions -------------------------------------------------------
 
@@ -184,6 +236,12 @@ class Screen:
         rows: tuple[int, int] | None = None,
         cols: tuple[int, int] | None = None,
     ) -> Region:
+        """Part of the screen, by box title or by row and column ranges.
+
+        A title matches the first box whose top border contains it, and gives
+        the inside of that box. Ranges are half-open: ``rows=(0, 1)`` is the
+        first row. Raises ``LookupError`` if no box has the title.
+        """
         if title is not None:
             found = _find_titled_region(self, title)
             if found is None:
@@ -203,7 +261,7 @@ class Screen:
 
 @dataclass(frozen=True)
 class Region:
-    """A rectangular sub-view of a :class:`Screen`.
+    """A rectangular sub-view of a ``Screen``.
 
     Bounds are *inclusive* on top/left and *exclusive* on bottom/right
     (standard Python slice convention).
@@ -218,104 +276,125 @@ class Region:
 
     @property
     def rows(self) -> int:
+        """Height in rows."""
         return self.bottom - self.top
 
     @property
     def cols(self) -> int:
+        """Width in columns."""
         return self.right - self.left
 
     @property
     def text(self) -> str:
+        """All rows joined with ``\\n``, trailing spaces stripped per row."""
         return "\n".join(self.row(i) for i in range(self.rows))
 
     def row(self, i: int) -> str:
+        """One row of the region as text, without trailing spaces."""
         cells = self.screen.cells[self.top + i][self.left : self.right]
         return "".join(c.char for c in cells).rstrip()
 
+    @property
+    def cells(self) -> tuple[tuple[Cell, ...], ...]:
+        """The grid of cells inside the region."""
+        return tuple(row[self.left : self.right] for row in self.screen.cells[self.top : self.bottom])
+
+    def cell(self, row: int, col: int) -> Cell:
+        """The cell at a position relative to the region."""
+        return self.screen.cells[self.top + row][self.left + col]
+
+    def find(self, needle: str | re.Pattern[str], *, regex: bool = False) -> list[Position]:
+        """Every match, in *screen* coordinates, ready to pass to ``click``."""
+        pattern = compile_needle(needle, regex=regex)
+        return [
+            Position(self.top + r, self.left + start)
+            for r, row in enumerate(self.cells)
+            for start, _ in _match_columns(row, pattern)
+        ]
+
     def contains(self, needle: str | re.Pattern[str], *, regex: bool = False) -> bool:
-        pat = needle if isinstance(needle, re.Pattern) else (
-            re.compile(needle) if regex else re.compile(re.escape(needle))
-        )
-        return any(pat.search(self.row(i)) for i in range(self.rows))
+        """Whether the text appears within a single row of the region."""
+        return bool(self.find(needle, regex=regex))
+
+
+# -----------------------------------------------------------------------
+# Text matching
+# -----------------------------------------------------------------------
+
+
+def compile_needle(needle: str | re.Pattern[str], *, regex: bool = False) -> re.Pattern[str]:
+    if isinstance(needle, re.Pattern):
+        return needle
+    return re.compile(needle if regex else re.escape(needle))
+
+
+def _match_columns(row: Sequence[Cell], pattern: re.Pattern[str]) -> Iterator[tuple[int, int]]:
+    """Yield the ``(start, end)`` columns of each match in a row.
+
+    String offsets aren't columns once a row holds wide or combining
+    characters, so map every character back to the cell it came from.
+    """
+    text = "".join(cell.char for cell in row)
+    if len(text) == len(row) and all(len(cell.char) == 1 for cell in row):
+        columns: Sequence[int] = range(len(row) + 1)
+    else:
+        columns = [c for c, cell in enumerate(row) for _ in cell.char] + [len(row)]
+    for m in pattern.finditer(text):
+        yield columns[m.start()], columns[m.end()]
 
 
 # -----------------------------------------------------------------------
 # Titled-region detection (heuristic)
 # -----------------------------------------------------------------------
 
-# Single-line box drawing — what ratatui's Block uses by default.
-_TL, _TR, _BL, _BR = "┌", "┐", "└", "┘"
-_HORIZ, _VERT = "─", "│"
-# Double-line variant just in case.
-_DBL_CHARS = {"╔", "╗", "╚", "╝", "═", "║"}
+# Every ratatui BorderType (plain, rounded, thick, double) plus mixed-weight
+# corners from the box-drawing block.
+_TOP_LEFT = frozenset("┌┍┎┏╭╔╒╓")
+_TOP_RIGHT = frozenset("┐┑┒┓╮╗╕╖")
+_BOTTOM_LEFT = frozenset("└┕┖┗╰╚╘╙")
+# Left edge, including the tees where a separator joins it.
+_LEFT_EDGE = frozenset("│┃║╎╏┆┇┊┋├┝┠┣╞╟╠")
 
 
 def _find_titled_region(screen: Screen, title: str) -> Region | None:
     """Find the inside of a box whose top border contains ``title``.
 
-    ratatui's typical border row looks like ``┌─ Title ─┐``. We:
-
-    1. Find a row whose padded text contains both the title and at least
-       one box-drawing char to the left.
-    2. Walk left from the title until we hit ``┌`` (or ``╔``).
-    3. Walk right from the title until we hit ``┐`` (or ``╗``).
-    4. Walk the left column downward until we hit ``└`` (or ``╚``).
-
-    Returns the rectangle *inside* the borders.
+    The nearest corner on each side of the title must be a top-left and a
+    top-right one; other text on the border (a second title, a close
+    button) is fine. The left edge must then run unbroken to a bottom-left
+    corner.
     """
-    for top in range(screen.rows):
-        row_text = screen.row_padded(top)
-        if title not in row_text:
-            continue
-        title_col = row_text.index(title)
-        left = _walk_left_for_corner(row_text, title_col)
-        if left is None:
-            continue
-        right = _walk_right_for_corner(row_text, title_col + len(title))
-        if right is None or right <= left:
-            continue
-        bottom = _walk_down_for_corner(screen, top, left)
-        if bottom is None or bottom <= top:
-            continue
-        return Region(
-            screen=screen,
-            top=top + 1,
-            bottom=bottom,
-            left=left + 1,
-            right=right,
-            title=title,
-        )
+    if not title:
+        raise ValueError("region title must not be empty")
+    pattern = re.compile(re.escape(title))
+    for top, row in enumerate(screen.cells):
+        for start, end in _match_columns(row, pattern):
+            left = _nearest_corner(row, range(start - 1, -1, -1), _TOP_LEFT, _TOP_RIGHT)
+            right = _nearest_corner(row, range(end, len(row)), _TOP_RIGHT, _TOP_LEFT)
+            if left is None or right is None:
+                continue
+            bottom = _find_bottom(screen, top, left)
+            if bottom is not None:
+                return Region(screen, top + 1, bottom, left + 1, right, title)
     return None
 
 
-def _walk_left_for_corner(row_text: str, start: int) -> int | None:
-    for i in range(start, -1, -1):
-        ch = row_text[i]
-        if ch in (_TL, "╔"):
-            return i
-        if ch not in (_HORIZ, "═", " ", _VERT) and ch != "":
-            # Ran into non-border content; abort.
-            if i < start - 1:
-                return None
+def _nearest_corner(
+    row: Sequence[Cell], columns: range, wanted: frozenset[str], other: frozenset[str]
+) -> int | None:
+    for c in columns:
+        if row[c].char in wanted:
+            return c
+        if row[c].char in other:
+            return None
     return None
 
 
-def _walk_right_for_corner(row_text: str, start: int) -> int | None:
-    for i in range(start, len(row_text)):
-        ch = row_text[i]
-        if ch in (_TR, "╗"):
-            return i
-        if ch not in (_HORIZ, "═", " ") and ch != "":
-            if i > start + 1:
-                return None
-    return None
-
-
-def _walk_down_for_corner(screen: Screen, top: int, left: int) -> int | None:
+def _find_bottom(screen: Screen, top: int, left: int) -> int | None:
     for r in range(top + 1, screen.rows):
-        ch = screen.cells[r][left].char
-        if ch in (_BL, "╚"):
+        char = screen.cells[r][left].char
+        if char in _BOTTOM_LEFT:
             return r
-        if ch not in (_VERT, "║"):
+        if char not in _LEFT_EDGE:
             return None
     return None

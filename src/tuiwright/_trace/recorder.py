@@ -14,6 +14,7 @@ encoders (input echo) so the trace replay shows what the user "typed".
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import time
@@ -26,9 +27,9 @@ CAST_VERSION: Final[int] = 2
 class CastRecorder:
     """Writes an asciinema cast v2 file.
 
-    The recorder owns the file handle; call :meth:`close` to flush.
-    Use :meth:`record_output` for bytes from the PTY (what the app
-    printed) and :meth:`record_input` for what the test driver sent.
+    The recorder owns the file handle; call ``close`` to flush.
+    Use ``record_output`` for bytes from the PTY (what the app
+    printed) and ``record_input`` for what the test driver sent.
     """
 
     def __init__(
@@ -44,6 +45,10 @@ class CastRecorder:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: IO[str] = self.path.open("w", encoding="utf-8", buffering=1)
         self._t0 = time.monotonic()
+        # PTY reads split multi-byte characters at arbitrary points, so each
+        # direction needs its own stateful decoder.
+        utf8 = codecs.getincrementaldecoder("utf-8")
+        self._decoders = {"o": utf8("replace"), "i": utf8("replace")}
         header: dict[str, object] = {
             "version": CAST_VERSION,
             "width": cols,
@@ -68,12 +73,13 @@ class CastRecorder:
     def record_input(self, chunk: bytes) -> None:
         self._emit("i", chunk)
 
+    def record_resize(self, cols: int, rows: int) -> None:
+        """Record a terminal resize, so players re-lay-out at the right moment."""
+        self._write("r", f"{cols}x{rows}")
+
     def mark(self, label: str) -> None:
         """Insert a marker event (asciinema v2 uses ``"m"`` for markers)."""
-        elapsed = time.monotonic() - self._t0
-        self._fh.write(
-            json.dumps([round(elapsed, 6), "m", label], separators=(",", ":")) + "\n"
-        )
+        self._write("m", label)
 
     def close(self) -> None:
         if not self._fh.closed:
@@ -95,12 +101,14 @@ class CastRecorder:
     # -- internals ------------------------------------------------------
 
     def _emit(self, kind: str, chunk: bytes) -> None:
-        if not chunk or self._fh.closed:
-            return
-        elapsed = time.monotonic() - self._t0
         # asciinema requires UTF-8 text for the data field; replace errors
         # so binary noise doesn't crash the recorder mid-test.
-        text = chunk.decode("utf-8", errors="replace")
-        self._fh.write(
-            json.dumps([round(elapsed, 6), kind, text], separators=(",", ":")) + "\n"
-        )
+        text = self._decoders[kind].decode(chunk)
+        if text:
+            self._write(kind, text)
+
+    def _write(self, kind: str, data: str) -> None:
+        if self._fh.closed:
+            return
+        elapsed = round(time.monotonic() - self._t0, 6)
+        self._fh.write(json.dumps([elapsed, kind, data], separators=(",", ":")) + "\n")

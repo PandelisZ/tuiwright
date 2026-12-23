@@ -33,11 +33,19 @@ jobs:
         run: uv sync --all-extras --group dev --python ${{ matrix.python }}
 
       - name: Lint
-        run: uv run ruff check src tests
+        run: uv run ruff check src tests scripts
 
       - name: Type-check
         run: uv run mypy src
-        continue-on-error: true  # advisory until typing settles
+
+      - name: Install agg (for PNG tests)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.9.0 -R asciinema/agg -p agg-x86_64-unknown-linux-gnu -O "$RUNNER_TEMP/agg"
+          chmod +x "$RUNNER_TEMP/agg"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       - name: Run tests (5 iterations for flake check)
         run: |
@@ -45,6 +53,14 @@ jobs:
             echo "--- iteration $i ---"
             uv run pytest -q --timeout=30
           done
+
+  docs:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv run --group docs mkdocs build --strict
 
   build:
     name: Build sdist + wheel

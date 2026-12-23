@@ -7,6 +7,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Key presses follow the kitty keyboard protocol, so `shift+enter` arrives as
+itself. New waits cover text disappearing, the app exiting and terminal modes,
+and `click_text` finds its own target. Crashes are no longer reported as exit
+code 0, and tests no longer depend on the terminal you run them from.
+
+**Upgrading from 0.2:** update snapshots that contain wide characters or
+PNG images, and pass variables such as `NO_COLOR` or `TERM_PROGRAM` in `env`
+if your tests relied on inheriting them.
+
+### Added
+- **Kitty keyboard protocol.** `press` follows the protocol flags the app
+  enables, so `shift+enter`, `ctrl+enter` and `ctrl+shift+…` arrive as
+  themselves. Where the app hasn't enabled it, ambiguous keys warn once.
+  `tuiwright codegen` understands recordings made with it.
+- **Terminal queries are answered**: cursor position, device attributes,
+  colours, mode and keyboard-protocol support. Turn off with
+  `TuiConfig.answer_queries`.
+- **`wait_for_text_gone`**, which ignores text vanishing mid-redraw.
+- **`wait_for_exit`** and `exit_code`. `wait_for_text` and friends raise
+  `TuiExitedError` as soon as the app exits.
+- **`wait_for_mode` / `mode_enabled`** for mouse, paste, focus and others.
+- **`click_text`** waits for text and clicks it. Waits and `click_text`
+  accept a box title as `region`.
+- **`wait_for_stable(region=…)`** ignores animation elsewhere, and its
+  timeout shows what kept changing. Adds `Screen.diff`.
+- **`Screen.mask`** hides ids and clocks before snapshotting; `Region`
+  gains `find`, `cell` and `cells`.
+- **`title`, `clipboard`, `bell_count` and `osc(code)`** expose what the app
+  sends outside the grid.
+- **`press(times=, delay=)`**, horizontal `scroll`, and modifiers on every
+  mouse method. An unknown scroll direction is now an error.
+- **Failure reports** include the screen, exit code and cast path for any
+  failing test, and casts survive failures in setup fixtures.
+- **`screen_snapshot` fixture**; `TuiConfig`, `TuiExitedError` and the
+  snapshot extensions are exported from `tuiwright`.
+
+### Changed
+- **The child's environment no longer depends on the host terminal.** `TERM`
+  is always `xterm-256color`, and `TMUX`, `TERM_PROGRAM`, `NO_COLOR` and
+  similar are dropped unless passed in `env`. `env` values may be `None` to
+  unset, and `inherit_env=False` starts from a minimal environment.
+- `@pytest.mark.tui` rejects unknown arguments.
+- The second cell of a wide character has `char == ""` (it was a space).
+  Snapshots containing wide characters need `--snapshot-update`.
+
+### Fixed
+- **Crashes were reported as exit code 0.** Death by signal N is now `-N`,
+  and an exit is noticed even if a background process holds the terminal.
+- **Large input froze the event loop** until the app read it.
+- **Escape sequences leaked onto the screen** or raised: colon-separated
+  SGR, DCS/APC strings, `CSI < u`, wrong parameter counts.
+- **The alternate screen** is separate and restored on exit, and plain
+  newlines return the carriage.
+- **Wide and zero-width characters**: `find("你好")` works, and text after a
+  variation selector or joiner is no longer lost.
+- **Titled regions** work with rounded, thick and double borders, and with
+  other text on the border.
+- **Key encoding**: `alt+enter`, `alt+backspace` and `alt+tab` dropped Alt;
+  `ctrl+]`, `ctrl+/`, `ctrl+A` and the plus key raised. Adds `f13`–`f20` and
+  application cursor keys.
+- **Recordings** no longer corrupt characters split across reads, and include
+  resizes.
+- **`tui.png()` returned an animated GIF** and PNG snapshots compared its first
+  frame. It now returns the current screen as a PNG.
+- **Generated tests** no longer wait for text that was already visible.
+
+### Documentation
+- New site at <https://pandelisz.github.io/tuiwright/>, with `llms.txt`,
+  `llms-full.txt` and every page as Markdown.
+- The agent skills are rewritten for use in any project:
+  `npx skills add PandelisZ/tuiwright`.
+
 ## [0.2.1] - 2026-05-16
 
 ### Fixed
@@ -85,7 +159,8 @@ Initial release.
 - 84 self-tests (input encoders, screen model, emulator, end-to-end
   session against a hand-rolled fixture TUI, snapshot round-trip).
 
-[Unreleased]: https://github.com/PandelisZ/tuiwright/compare/v0.2.1...HEAD
-[0.2.1]: https://github.com/PandelisZ/tuiwright/releases/tag/v0.2.1
-[0.2.0]: https://github.com/PandelisZ/tuiwright/releases/tag/v0.2.0
+[Unreleased]: https://github.com/PandelisZ/tuiwright/compare/v0.3.0...master
+[0.3.0]: https://github.com/PandelisZ/tuiwright/releases/tag/v0.3.0
+[0.2.1]: https://pypi.org/project/tuiwright/0.2.1/
+[0.2.0]: https://github.com/PandelisZ/tuiwright/commit/ba97dd3
 [0.1.0]: https://github.com/PandelisZ/tuiwright/releases/tag/v0.1.0

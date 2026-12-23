@@ -325,13 +325,17 @@ async def _replay(cast_path: Path, *, override_cmd: str | None, speed: float) ->
 
     t0 = time.monotonic()
     for ev_time, kind, data in events:
-        if kind != "i":
+        if kind not in ("i", "r"):
             continue
         target = t0 + (ev_time / max(speed, 0.001))
         delay = target - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        pty.write_bytes(data.encode("utf-8", "replace"))
+        if kind == "r":
+            new_cols, _, new_rows = data.partition("x")
+            pty.resize(int(new_cols), int(new_rows))
+        else:
+            pty.write_bytes(data.encode("utf-8", "replace"))
 
     # Give the app a moment to render the final state then stop.
     await asyncio.sleep(0.5)
