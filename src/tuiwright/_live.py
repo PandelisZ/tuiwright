@@ -27,6 +27,10 @@ DEFAULT_NAME: Final = "default"
 _IDLE_LIMIT: Final = 3600.0  # seconds without a command before a session closes itself
 _SETTLE_QUIET_MS: Final = 100
 _SETTLE_TIMEOUT: Final = 1.0  # an animated app never settles; show it anyway
+# Commands that need the app to be there to receive something.
+_INPUT_COMMANDS: Final = frozenset({"press", "type", "paste", "click", "scroll", "resize"})
+_MAX_NAME: Final = 32
+_MAX_SOCKET_PATH: Final = 103  # macOS; Linux allows a few more
 _MAX_MESSAGE: Final = 64 * 1024 * 1024
 
 
@@ -39,7 +43,10 @@ class LiveError(Exception):
 
 def _directory() -> Path:
     """A directory only this user can enter: whoever opens a socket can type."""
-    path = Path(tempfile.gettempdir()) / f"tuiwright-{os.getuid()}"
+    name = f"tuiwright-{os.getuid()}"
+    path = Path(tempfile.gettempdir()) / name
+    if len(os.fsencode(path)) + len("/.sock") + _MAX_NAME > _MAX_SOCKET_PATH:
+        path = Path("/tmp") / name  # the usual place is too deep for a socket
     path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
     if path.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -48,8 +55,10 @@ def _directory() -> Path:
 
 
 def _socket_path(name: str) -> Path:
-    if not re.fullmatch(r"[\w.-]{1,40}", name):
-        raise LiveError("a session name is up to 40 letters, digits, dots, dashes or underscores")
+    if not re.fullmatch(rf"[A-Za-z0-9_.-]{{1,{_MAX_NAME}}}", name):
+        raise LiveError(
+            f"a session name is up to {_MAX_NAME} letters, digits, dots, dashes or underscores"
+        )
     return _directory() / f"{name}.sock"
 
 
@@ -151,6 +160,7 @@ class _Server:
             self.path.unlink(missing_ok=True)
             server.close()
             await self.session.stop()
+        self.path.with_suffix(".log").unlink(missing_ok=True)  # only of use after a crash
 
     async def _connected(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -171,6 +181,9 @@ class _Server:
 
     async def _answer(self, message: dict[str, Any]) -> dict[str, Any]:
         command = message.pop("command")
+        code = self.session.exit_code
+        if command in _INPUT_COMMANDS and code is not None:
+            return {"error": f"the app has exited with code {code}, so nothing can receive this"}
         try:
             extra = await getattr(self, f"_do_{command}")(**message)
             return {**self._state(), **(extra or {})}
@@ -202,10 +215,18 @@ class _Server:
     # -- commands. Their parameters are the message's fields. -------------------
 
     async def _do_start(
-        self, argv: list[str], cwd: str, cols: int, rows: int, env: dict[str, str]
+        self,
+        argv: list[str],
+        cwd: str,
+        cols: int,
+        rows: int,
+        env: dict[str, str],
+        clean_env: bool,
     ) -> None:
         self.session.config.cast_dir = self.path.parent / "casts"
-        await self.session.start(argv, cwd=cwd, cols=cols, rows=rows, env=env)
+        await self.session.start(
+            argv, cwd=cwd, cols=cols, rows=rows, env=env, inherit_env=not clean_env
+        )
         await self._settle()
 
     async def _do_screen(self, scrollback: bool = False) -> dict[str, Any] | None:

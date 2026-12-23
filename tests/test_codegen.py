@@ -251,3 +251,12 @@ def test_waits_only_for_text_that_was_not_visible_before(tmp_path: Path) -> None
     after_input = generate_test(cast).split('tui.type("x")')[1]
     assert 'wait_for_text("Tasks 2 of 3")' in after_input
     assert after_input.count("wait_for_stable") == 1
+
+
+def test_generated_imports_are_all_used(tmp_path: Path) -> None:
+    head = '{"version": 2, "width": 80, "height": 24, "title": "app"}\n[0.1, "o", "Ready"]\n'
+    cast = tmp_path / "a.cast"
+    cast.write_text(head)
+    assert "napshot" not in generate_test(cast)
+    cast.write_text(head + '[0.2, "m", "here"]\n')
+    assert "import ScreenSnapshotExtension, TuiSession" in generate_test(cast)

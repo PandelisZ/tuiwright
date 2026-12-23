@@ -172,6 +172,7 @@ class TuiSession:
             self.config.cols = cols
         if rows is not None:
             self.config.rows = rows
+        _check_size(self.config.cols, self.config.rows)
         self._emu = self._new_emulator()
         self._argv = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
 
@@ -478,6 +479,12 @@ class TuiSession:
         pressed: bool = True,
         motion: bool = False,
     ) -> bytes:
+        screen = self.screen
+        if not (0 <= row < screen.rows and 0 <= col < screen.cols):
+            raise ValueError(
+                f"row {row}, column {col} is outside the screen, which has "
+                f"{screen.rows} rows and {screen.cols} columns, counted from 0"
+            )
         # Positions count from 0 in the API and from 1 on the wire.
         return encode_mouse(
             button=button,
@@ -597,6 +604,7 @@ class TuiSession:
     async def resize(self, cols: int, rows: int) -> None:
         """Change the terminal size. The app gets SIGWINCH, as with a real window."""
         self._require_started()
+        _check_size(cols, rows)
         self._pty.resize(cols, rows)
         self._emu.resize(cols, rows)
         if self._recorder is not None:
@@ -875,6 +883,7 @@ class TuiSession:
         Pass ``region`` (a ``Region`` or a box title) to ignore the
         rest of the screen, for example an animation or a clock.
         """
+        self._require_started()
         quiet = (quiet_ms if quiet_ms is not None else self.config.stable_quiet_ms) / 1000.0
         timeout = timeout if timeout is not None else self.config.default_timeout
         deadline = time.monotonic() + timeout
@@ -988,7 +997,7 @@ class TuiSession:
 
     def _require_started(self) -> None:
         if not self._started:
-            raise RuntimeError("call start() before sending input")
+            raise RuntimeError("the session has not been started; call start() first")
 
     async def _send(self, *writes: bytes) -> None:
         """Write input, recorded as one event, and wait for it to be accepted."""
@@ -1107,6 +1116,7 @@ class TuiSession:
         With ``needs_app``, give up as soon as the app has exited: nothing
         can change the screen any more.
         """
+        self._require_started()
         timeout = timeout if timeout is not None else self.config.default_timeout
         deadline = time.monotonic() + timeout
 
@@ -1132,6 +1142,11 @@ class TuiSession:
                 )
             except TimeoutError:
                 pass
+
+
+def _check_size(cols: int, rows: int) -> None:
+    if cols < 1 or rows < 1:
+        raise ValueError(f"a terminal needs at least 1 column and 1 row, not {cols}x{rows}")
 
 
 def _describe_exit(code: int) -> str:

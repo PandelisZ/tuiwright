@@ -12,7 +12,7 @@ runners on GitHub Actions, CircleCI, and GitLab CI all qualify.
 
 A complete workflow that:
 
-- Tests on Ubuntu + macOS, Python 3.11 / 3.12 / 3.13
+- Tests on Ubuntu + macOS, Python 3.11 to 3.14
 - Runs a 5-iteration flake check
 - Uploads recordings and reports of failed tests
 
@@ -32,12 +32,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
 
@@ -57,7 +57,7 @@ jobs:
           done
 
       - name: Upload failure artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: failures-${{ matrix.os }}-py${{ matrix.python }}
@@ -122,7 +122,7 @@ Both `uv` and `cargo install` have good caches that GitHub Actions
 supports natively:
 
 ```yaml
-- uses: astral-sh/setup-uv@v6
+- uses: astral-sh/setup-uv@v7
   with:
     enable-cache: true
 

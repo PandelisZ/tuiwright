@@ -108,3 +108,19 @@ async def test_scrollback_limit(script_cmd: Script) -> None:
         await tui.start(script_cmd("for i in range(100): print('line', i)"))
         await tui.wait_for_exit()
         assert tui.full_text.startswith("line 86\n")
+
+
+async def test_mistakes_are_errors(tui: TuiSession, script_cmd: Script) -> None:
+    with pytest.raises(RuntimeError, match=r"call start\(\) first"):
+        await tui.wait_for_text("x")
+    with pytest.raises(RuntimeError, match=r"call start\(\) first"):
+        await tui.wait_for_stable()
+    with pytest.raises(ValueError, match="not 0x24"):
+        await tui.start(script_cmd("pass"), cols=0)
+    tui.config.cols = 80
+    await start(tui, script_cmd, modes="\x1b[?1000h\x1b[?1006h")
+    for row, col in ((24, 0), (0, 80), (-1, 0)):
+        with pytest.raises(ValueError, match="outside the screen, which has 24 rows and 80"):
+            await tui.click(row, col)
+    with pytest.raises(ValueError, match="not 80x0"):
+        await tui.resize(80, 0)

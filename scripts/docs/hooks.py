@@ -139,9 +139,11 @@ def _llms_full(base: str) -> str:
 def _absolute_links(text: str, uri: str, base: str) -> str:
     def fix(m: re.Match[str]) -> str:
         path = posixpath.normpath(posixpath.join(posixpath.dirname(uri), m[1]))
-        return f"]({base}{path}{m[2]})"
+        if path not in _pages:
+            raise ValueError(f"{uri} links to {path}, which is not a page")
+        return f"]({base}{path}{m[2] or ''})"
 
-    return re.sub(r"\]\((?!https?:|#|mailto:)([^)#\s]+)(#[^)]*)?\)", lambda m: fix(m), text)
+    return re.sub(r"\]\((?!https?:|#|mailto:)([^)#\s]+)(#[^)]*)?\)", fix, text)
 
 
 def skills() -> list[tuple[str, str]]:

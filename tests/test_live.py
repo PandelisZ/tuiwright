@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,9 +20,8 @@ Cli = Callable[..., subprocess.CompletedProcess[str]]
 def cli() -> Iterator[Cli]:
     # Socket paths are limited to about 100 bytes, which tmp_path can exceed.
     with TemporaryDirectory(dir="/tmp") as directory:
-        env = {**os.environ, "TMPDIR": directory}
-
         def run(*args: str) -> subprocess.CompletedProcess[str]:
+            env = {**os.environ, "TMPDIR": directory}
             return subprocess.run(
                 [sys.executable, "-m", "tuiwright", *args],
                 env=env, capture_output=True, text=True, timeout=30, check=False,
@@ -100,3 +100,38 @@ def test_strangers_cannot_connect(cli: Cli, demo_cmd: list[str]) -> None:
     cli("run", "--", *demo_cmd)
     cast = Path(json.loads(cli("screen", "--json").stdout)["cast"])
     assert cast.parents[1].stat().st_mode & 0o077 == 0
+
+
+def test_input_to_an_exited_app_fails(cli: Cli) -> None:
+    cli("run", "--", sys.executable, "-c", "import sys; sys.exit(3)")
+    cli("wait", "--exit")
+    result = cli("press", "a")
+    assert result.returncode == 1
+    assert "exited with code 3" in result.stderr
+
+
+def test_clean_env(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOME_API_KEY", "hunter2")
+    show = "import os; print(os.environ.get('SOME_API_KEY'), os.environ.get('EXTRA'))"
+    app = ("--", sys.executable, "-c", show)
+    assert "None 1" in cli("run", "--clean-env", "-e", "EXTRA=1", *app).stdout
+
+
+def test_long_names_and_deep_temporary_directories(
+    demo_cmd: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = tmp_path / ("d" * 90)
+    deep.mkdir()
+    monkeypatch.setenv("TMPDIR", str(deep))
+    name = f"{uuid.uuid4().hex}"
+    command = [sys.executable, "-m", "tuiwright"]
+    try:
+        run = subprocess.run(
+            [*command, "run", "-s", name, "--", *demo_cmd], capture_output=True, text=True, check=False
+        )
+        assert "Ready" in run.stdout, run.stderr
+    finally:
+        closed = subprocess.run(
+            [*command, "close", "-s", name], capture_output=True, text=True, check=False
+        )
+        Path(closed.stdout.rpartition("recording: ")[2].strip()).unlink(missing_ok=True)

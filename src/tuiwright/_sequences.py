@@ -78,6 +78,8 @@ _INCOMPLETE: Final[re.Pattern[str]] = re.compile(
 )
 # A CSI sequence with something in it that doesn't fit the grammar above.
 _CSI_BODY: Final[re.Pattern[str]] = re.compile(r"\x1b\[[\x00-\x17\x19\x1c-\x3f]*")
+# What can end or cut short an OSC, DCS or similar string.
+_STRING_END: Final[re.Pattern[str]] = re.compile(r"[\x07\x18\x1a\x1b]")
 _C0_IN_CSI: Final[re.Pattern[str]] = re.compile(r"[\x00-\x17\x19\x1c-\x1f]")
 _TEXT: Final[re.Pattern[str]] = re.compile(r"[^\x00-\x1f\x7f-\x9f]+")
 
@@ -87,8 +89,18 @@ class Tokenizer:
 
     def __init__(self) -> None:
         self._pending = ""
+        # An unfinished string sequence, in the pieces it arrived in. Images and
+        # clipboard contents run to megabytes, too much to rescan per chunk.
+        self._string: list[str] = []
 
     def feed(self, data: str) -> Iterator[Token]:
+        if self._string:
+            split_end = self._string[-1].endswith("\x1b")  # ESC here, "\\" in this chunk
+            self._string.append(data)
+            if not split_end and _STRING_END.search(data) is None:
+                return
+            data = "".join(self._string)
+            self._string = []
         data = self._pending + data
         self._pending = ""
         pos = 0
@@ -109,7 +121,10 @@ class Tokenizer:
                 yield _to_token(m)
                 pos = m.end()
             elif _INCOMPLETE.match(data, pos):
-                self._pending = data[pos:]
+                if data[pos + 1 : pos + 2] in ("]", "P", "X", "^", "_"):
+                    self._string = [data[pos:]]
+                else:
+                    self._pending = data[pos:]
                 return
             elif data[pos + 1] == "[":
                 end = yield from self._irregular_csi(data, pos)

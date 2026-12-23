@@ -253,6 +253,11 @@ def _add_live_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     run.add_argument(
         "-e", "--env", action="append", default=[], metavar="NAME=VALUE", help="Set a variable."
     )
+    run.add_argument(
+        "--clean-env",
+        action="store_true",
+        help="Pass on only PATH, HOME and locale, so the app gets none of your API keys.",
+    )
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="CMD", help="The app to run.")
 
     screen = add("screen", "Print the screen.")

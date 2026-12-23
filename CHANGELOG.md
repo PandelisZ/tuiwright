@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tuiwright run --clean-env` keeps your environment variables, such as API
+  keys, from the app.
+- Python 3.14 is tested and supported.
+
+### Changed
+- `region="Settings"` prefers a box with exactly that title over an earlier one
+  that only contains it, such as "Settings (advanced)".
+- Mistakes that used to pass silently are errors: clicking outside the screen, a
+  terminal with no rows or columns, waiting before `start()`, and sending input
+  from the shell to an app that has exited.
+- Shell session names are limited to 32 characters.
+
+### Fixed
+- Large images and clipboard contents printed by the app could stall a test.
+- `tuiwright run` crashed when the temporary directory's path was long, or on
+  macOS with a session name over 35 characters.
+- Generated tests no longer import what they don't use.
+- Links between pages in `llms-full.txt` were broken.
+
 ## [0.4.0] - 2026-12-23
 
 Find things by text, style or link, and click them. Every failed test now

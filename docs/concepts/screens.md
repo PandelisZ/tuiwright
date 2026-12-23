@@ -83,8 +83,8 @@ assert "saved" in logs.text
 
 The region is the inside of the box. Plain, rounded, thick and double
 borders work, and so do borders with other text on them, such as a second
-title or a close button. The title only has to contain the text you give; the
-first match from the top is used. If there is none, `region` raises
+title or a close button. A box with exactly this title is used
+if there is one, otherwise the first whose title contains the text. If there is none, `region` raises
 `LookupError`.
 
 For panels without a border, use coordinates.
