@@ -6,8 +6,8 @@ authors = [
     { name = "Pandelis Zembashis", email = "p@ndel.is" }
 ]
 requires-python = ">=3.11"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "src/tuiwright/_fonts/OFL.txt"]
 readme = "README.md"
 keywords = ["tui", "testing", "terminal", "pty", "snapshot", "ratatui", "crossterm", "pytest", "e2e", "playwright"]
 classifiers = [
