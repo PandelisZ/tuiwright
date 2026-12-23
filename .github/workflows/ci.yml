@@ -5,18 +5,22 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
-    name: ${{ matrix.os }} · py${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
+    name: Linux · py${{ matrix.python }}
+    # Pull requests from forks stay off our own runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boxduty-2x' || 'ubuntu-latest' }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +51,8 @@ jobs:
 
   docs:
     name: Build docs
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boxduty-2x' || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
@@ -55,7 +60,8 @@ jobs:
 
   build:
     name: Build sdist + wheel
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boxduty-2x' || 'ubuntu-latest' }}
+    timeout-minutes: 10
     needs: test
     steps:
       - uses: actions/checkout@v4

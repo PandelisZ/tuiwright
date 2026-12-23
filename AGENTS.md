@@ -176,6 +176,8 @@ Reference pages worth knowing about:
    `uv lock`, and date its section in `CHANGELOG.md`. Start the section with a
    short summary: the docs front page shows it.
 2. Push to `master` and wait for CI to pass. The docs deploy by themselves.
+   CI runs on Linux only (BoxDuty runners), so run the suite on a Mac too:
+   PTYs and process exit behave differently there.
 3. Publish exactly that commit:
 
 ```bash
