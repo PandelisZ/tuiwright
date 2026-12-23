@@ -46,9 +46,10 @@
   <section class="home-split">
     <div>
       <h2>When a test fails, you see the screen</h2>
-      <p>Tests wait for something to appear, never for a number of seconds. If it doesn't appear, the error shows what was there instead, whether the app was still running, and where to find a recording.</p>
+      <p>Tests wait for something to appear, never for a number of seconds. If it doesn't appear, the error shows what was there instead, and whether the app was still running.</p>
+      <p>It also points to a report you can open in a browser, with the screen after every step.</p>
       <p>If the app crashes, the wait stops at once and reports the exit code or signal.</p>
-      <p><a href="{{ 'concepts/waiting/' | url }}">How waiting works</a></p>
+      <p><a href="{{ 'concepts/waiting/' | url }}">How waiting works</a>, <a href="{{ 'guides/reports/' | url }}">failure reports</a></p>
     </div>
     <figure>
       <figcaption class="highlight"><code>await tui.wait_for_text(<span class="s2">"Call the bank"</span>, timeout=1)</code></figcaption>
@@ -92,7 +93,7 @@
   <section class="home-agents">
     <div>
       <h2>Give it to your coding agent</h2>
-      <p>With tuiwright, an agent can start the interface it is building, look at it and check that it works. The skills teach it to look at the app first, wait properly and confirm that the test can fail.</p>
+      <p>With tuiwright, an agent can start the interface it is building, use it <a href="{{ 'guides/cli-sessions/' | url }}">one shell command at a time</a>, and check that it works. The skills teach it to look at the app first, wait properly and confirm that the test can fail.</p>
       <p><a href="{{ 'guides/ai-agents/' | url }}">Agent setup</a>, <a href="{{ 'llms.txt' | url }}">llms.txt</a>, <a href="{{ 'llms-full.txt' | url }}">llms-full.txt</a></p>
     </div>
     <div class="home-agents__do">
@@ -109,7 +110,7 @@
       <div><dt>pexpect, expect</dt><dd>Match a stream of text. They don't know where things are on a full-screen display.</dd></div>
       <div><dt>Textual Pilot, teatest, Ratatui's TestBackend</dt><dd>Fast tests inside one framework. They don't start your real program or terminal. Use both.</dd></div>
       <div><dt>VHS, asciinema</dt><dd>Made for recording demos. tuiwright saves its recordings in asciinema's format.</dd></div>
-      <div><dt>Microsoft tui-test</dt><dd>The same idea for TypeScript, with its own test runner. tuiwright is for Python and pytest.</dd></div>
+      <div><dt>Microsoft tui-test</dt><dd>The same idea in Rust, for six languages and Windows too. tuiwright is a pytest plugin that can also write tests from a recording. <a href="{{ 'compare/' | url }}">Side by side</a></dd></div>
     </dl>
   </section>
 

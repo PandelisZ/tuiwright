@@ -11,18 +11,18 @@ description: "pytest options added by tuiwright: recordings, terminal size and t
 
 Default: `retain-on-failure`.
 
-Controls when the asciinema cast file (everything the PTY emitted) is
-kept on disk.
+Controls when the recording (`.cast`) and the
+[step-by-step report](../guides/reports.md) (`.html` and `.md`) are kept.
 
 | Value | Behaviour |
 |---|---|
-| `on` | Always keep the cast — useful for demos and debugging passing tests |
-| `retain-on-failure` | Keep cast only when the test fails (default) |
-| `off` | Delete the cast unconditionally |
+| `on` | Always keep them — useful for demos and debugging passing tests |
+| `retain-on-failure` | Keep them only when the test fails (default) |
+| `off` | Keep nothing |
 
 The cast is plain JSON (asciinema v2 format). Replay it in a browser
 with [asciinema-player](https://docs.asciinema.org/manual/player/), or
-render to GIF/PNG with [`agg`](https://github.com/asciinema/agg).
+turn it into a GIF with [`agg`](https://github.com/asciinema/agg).
 
 ```bash
 pytest --tui-trace=on
@@ -32,7 +32,7 @@ pytest --tui-trace=on
 
 Default: each test's `tmp_path`.
 
-Where retained casts go. Useful for inspecting them after CI:
+Where recordings and reports go. Useful for inspecting them after CI:
 
 ```bash
 pytest --tui-trace=retain-on-failure --tui-trace-dir=./tui-traces

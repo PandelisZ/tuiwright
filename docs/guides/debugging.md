@@ -9,7 +9,7 @@ If not, find your symptom below.
 
 ## 1. Read the screen dump
 
-Every failed test reports the command, whether the app was still running,
+Every failed test reports a [step-by-step report](reports.md), the command, whether the app was still running,
 the **full last screen**, and a recording:
 
 ```

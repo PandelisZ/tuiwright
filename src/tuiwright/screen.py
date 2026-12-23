@@ -33,30 +33,67 @@ class Position(NamedTuple):
 class Color:
     """A foreground or background colour.
 
-    ``name`` is one of ``"default"``, ``"black"``, ``"red"`` … or the empty
-    string if ``rgb`` is set. ``rgb`` is a hex triple ``"ff8800"`` (no
-    leading ``#``) for true-colour cells, or ``None`` otherwise.
+    The 16 colours a terminal theme defines have a ``name``: ``"red"``,
+    ``"brightblack"``… Any other colour has ``rgb``, a hex triple such as
+    ``"ff8800"``, and an empty name. ``"default"`` is the terminal's own.
     """
 
     name: str = "default"
     rgb: str | None = None
 
     @classmethod
-    def from_pyte(cls, value: str) -> Color:
-        # pyte uses "default" sentinel and 6-char hex for true colour.
-        if value == "default":
-            return _DEFAULT_COLOR
-        if len(value) == 6 and all(c in "0123456789abcdefABCDEF" for c in value):
-            return cls(name="", rgb=value.lower())
-        return cls(name=value)
+    def from_index(cls, index: int) -> Color:
+        """One of the 256 palette colours; the first 16 are the named ones."""
+        return _PALETTE[index]
+
+    @classmethod
+    def parse(cls, value: str) -> Color:
+        """A colour from a name or hex triple, with or without ``#``."""
+        text = value.lower().removeprefix("#")
+        if text == "default" or text in _NAMED_RGB:
+            return cls(name=text)
+        if len(text) == 6 and all(c in "0123456789abcdef" for c in text):
+            return cls(name="", rgb=text)
+        raise ValueError(
+            f"unknown colour {value!r}; use a hex triple, 'default' or one of "
+            + ", ".join(_NAMED_RGB)
+        )
 
     @property
     def is_default(self) -> bool:
         """Whether this is the terminal's own colour, not one the app set."""
         return self.name == "default" and self.rgb is None
 
+    def hex(self, default: str = "e5e5e5") -> str:
+        """A concrete hex triple, using xterm's values for named colours."""
+        return self.rgb or _NAMED_RGB.get(self.name, default)
 
-_DEFAULT_COLOR = Color()
+    def __str__(self) -> str:
+        return f"#{self.rgb}" if self.rgb else self.name
+
+
+_NAMED_RGB = {
+    "black": "000000", "red": "cd0000", "green": "00cd00", "yellow": "cdcd00",
+    "blue": "0000ee", "magenta": "cd00cd", "cyan": "00cdcd", "white": "e5e5e5",
+    "brightblack": "7f7f7f", "brightred": "ff0000", "brightgreen": "00ff00",
+    "brightyellow": "ffff00", "brightblue": "5c5cff", "brightmagenta": "ff00ff",
+    "brightcyan": "00ffff", "brightwhite": "ffffff",
+}  # fmt: skip
+DEFAULT_COLOR = Color()
+ANSI_COLORS = tuple(Color(name) for name in _NAMED_RGB)
+
+
+def _palette() -> Iterator[Color]:
+    yield from ANSI_COLORS
+    levels = (0, 95, 135, 175, 215, 255)
+    for i in range(216):
+        channels = (levels[i // 36], levels[i // 6 % 6], levels[i % 6])
+        yield Color("", "".join(f"{c:02x}" for c in channels))
+    for i in range(24):
+        yield Color("", f"{8 + 10 * i:02x}" * 3)
+
+
+_PALETTE = tuple(_palette())
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,26 +101,33 @@ class Cell:
     """A single rendered terminal cell.
 
     A wide character (CJK, emoji) occupies two cells: the first holds the
-    character and the second has ``char == ""``.
+    character and the second has ``char == ""``. ``underline_style`` is
+    ``"none"``, ``"single"``, ``"double"``, ``"curly"``, ``"dotted"`` or
+    ``"dashed"``; ``link`` is the target of a hyperlink (OSC 8).
     """
 
     char: str = " "
-    fg: Color = _DEFAULT_COLOR
-    bg: Color = _DEFAULT_COLOR
+    fg: Color = DEFAULT_COLOR
+    bg: Color = DEFAULT_COLOR
     bold: bool = False
+    dim: bool = False
     italic: bool = False
-    underline: bool = False
+    underline_style: str = "none"
+    underline_color: Color = DEFAULT_COLOR
     reverse: bool = False
+    hidden: bool = False
     strike: bool = False
     blink: bool = False
+    link: str = ""
+
+    @property
+    def underline(self) -> bool:
+        """Whether the cell is underlined, in any style."""
+        return self.underline_style != "none"
 
     def has_default_attrs(self) -> bool:
-        """Whether the cell has no colour or style."""
-        return (
-            self.fg.is_default
-            and self.bg.is_default
-            and not (self.bold or self.italic or self.underline or self.reverse or self.strike or self.blink)
-        )
+        """Whether the cell has no colour, style or link."""
+        return replace(self, char=" ") == _DEFAULT_CELL
 
 
 _DEFAULT_CELL = Cell()
@@ -91,9 +135,12 @@ _DEFAULT_CELL = Cell()
 
 @dataclass(frozen=True, slots=True)
 class Cursor:
+    """Where the cursor is. ``shape`` is ``"block"``, ``"underline"`` or ``"bar"``."""
+
     row: int
     col: int
     hidden: bool = False
+    shape: str = "block"
 
 
 # -----------------------------------------------------------------------
@@ -115,31 +162,11 @@ class Screen:
 
     @classmethod
     def from_emulator(cls, emu: Emulator) -> Screen:
-        pyte_cells = emu.cells()
-        rows = tuple(
-            tuple(
-                Cell(
-                    char=pc.data,
-                    fg=Color.from_pyte(pc.fg),
-                    bg=Color.from_pyte(pc.bg),
-                    bold=bool(pc.bold),
-                    italic=bool(pc.italics),
-                    underline=bool(pc.underscore),
-                    reverse=bool(pc.reverse),
-                    strike=bool(pc.strikethrough),
-                    blink=bool(pc.blink),
-                )
-                for pc in row
-            )
-            for row in pyte_cells
-        )
-        pyte_cursor = emu.screen.cursor
-        cursor = Cursor(row=pyte_cursor.y, col=pyte_cursor.x, hidden=bool(pyte_cursor.hidden))
         return cls(
             rows=emu.rows,
             cols=emu.cols,
-            cells=rows,
-            cursor=cursor,
+            cells=emu.cells(),
+            cursor=emu.cursor,
             modes=emu.private_modes,
         )
 
@@ -170,7 +197,7 @@ class Screen:
         return [
             Position(r, start)
             for r, row in enumerate(self.cells)
-            for start, _ in _match_columns(row, pattern)
+            for start, _ in match_columns(row, pattern)
         ]
 
     def row_containing(
@@ -200,7 +227,7 @@ class Screen:
         pattern = compile_needle(needle, regex=regex)
         rows = []
         for row in self.cells:
-            hits = {c for start, end in _match_columns(row, pattern) for c in range(start, end)}
+            hits = {c for start, end in match_columns(row, pattern) for c in range(start, end)}
             rows.append(
                 tuple(replace(cell, char=char) if c in hits else cell for c, cell in enumerate(row))
                 if hits
@@ -309,12 +336,32 @@ class Region:
         return [
             Position(self.top + r, self.left + start)
             for r, row in enumerate(self.cells)
-            for start, _ in _match_columns(row, pattern)
+            for start, _ in match_columns(row, pattern)
         ]
 
     def contains(self, needle: str | re.Pattern[str], *, regex: bool = False) -> bool:
         """Whether the text appears within a single row of the region."""
         return bool(self.find(needle, regex=regex))
+
+    def contains_position(self, row: int, col: int) -> bool:
+        """Whether a screen position lies inside the region."""
+        return self.top <= row < self.bottom and self.left <= col < self.right
+
+
+def resolve_region(screen: Screen, region: Region | str | None) -> Region | None:
+    """Re-derive a region from the current screen.
+
+    A Region is a view of one immutable Screen, so waits must look its
+    title or bounds up again on every poll. None means it isn't there.
+    """
+    if region is None:
+        return screen.region(rows=(0, screen.rows), cols=(0, screen.cols))
+    title = region if isinstance(region, str) else region.title
+    if title is not None:
+        return _find_titled_region(screen, title)
+    assert isinstance(region, Region)
+    rows = (min(region.top, screen.rows), min(region.bottom, screen.rows))
+    return screen.region(rows=rows, cols=(region.left, region.right))
 
 
 # -----------------------------------------------------------------------
@@ -328,7 +375,7 @@ def compile_needle(needle: str | re.Pattern[str], *, regex: bool = False) -> re.
     return re.compile(needle if regex else re.escape(needle))
 
 
-def _match_columns(row: Sequence[Cell], pattern: re.Pattern[str]) -> Iterator[tuple[int, int]]:
+def match_columns(row: Sequence[Cell], pattern: re.Pattern[str]) -> Iterator[tuple[int, int]]:
     """Yield the ``(start, end)`` columns of each match in a row.
 
     String offsets aren't columns once a row holds wide or combining
@@ -368,7 +415,7 @@ def _find_titled_region(screen: Screen, title: str) -> Region | None:
         raise ValueError("region title must not be empty")
     pattern = re.compile(re.escape(title))
     for top, row in enumerate(screen.cells):
-        for start, end in _match_columns(row, pattern):
+        for start, end in match_columns(row, pattern):
             left = _nearest_corner(row, range(start - 1, -1, -1), _TOP_LEFT, _TOP_RIGHT)
             right = _nearest_corner(row, range(end, len(row)), _TOP_RIGHT, _TOP_LEFT)
             if left is None or right is None:
@@ -377,6 +424,22 @@ def _find_titled_region(screen: Screen, title: str) -> Region | None:
             if bottom is not None:
                 return Region(screen, top + 1, bottom, left + 1, right, title)
     return None
+
+
+def box_titles(screen: Screen) -> list[str]:
+    """What the top borders on screen say, for error messages."""
+    titles = []
+    for row in screen.cells:
+        for left, cell in enumerate(row):
+            if cell.char not in _TOP_LEFT:
+                continue
+            right = _nearest_corner(row, range(left + 1, len(row)), _TOP_RIGHT, _TOP_LEFT)
+            if right is not None:
+                text = "".join(c.char for c in row[left + 1 : right])
+                title = re.sub(r"[\u2500-\u257f]+", " ", text).strip()
+                if title:
+                    titles.append(re.sub(r"\s{2,}", " ", title))
+    return titles
 
 
 def _nearest_corner(

@@ -1,4 +1,4 @@
-"""Tests for the pyte-wrapping emulator and its DEC mode tracking."""
+"""The emulator's mode tracking and resizing."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class TestResize:
         cells = emu.cells()
         assert len(cells) == 5
         assert len(cells[0]) == 20
-        assert cells[0][0].data == "h"
+        assert cells[0][0].char == "h"
 
     def test_revision_bumps_on_feed_and_resize(self) -> None:
         emu = Emulator(cols=10, rows=3)

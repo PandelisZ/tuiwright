@@ -163,6 +163,14 @@ await tui.wait_for_mode("kitty_keyboard")
 await tui.press("shift+enter")   # \x1b[13;2u
 ```
 
+If the app also asks for key releases, as games do, you can hold a key:
+
+```python
+await tui.key_down("w")
+await tui.wait_for_text("Walking")
+await tui.key_up("w")
+```
+
 In an app that hasn't enabled it, those combinations send the same bytes
 as the plain key, as in a real terminal, and `tuiwright` warns once.
 

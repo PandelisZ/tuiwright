@@ -16,6 +16,7 @@ archives, or several CI cache strategies.
 |---|---|
 | `/tuiwright-test` | Scaffold a new E2E test with proper fixtures, waits, and snapshot patterns |
 | `/tuiwright-run` | Pick the right pytest invocation for a goal (full / one file / snapshot update / flake hunt) |
+| `/tuiwright-drive` | Use an app from the shell and see its screen after each command |
 | `/tuiwright-debug` | Diagnose flaky, hanging, or mysteriously failing tests |
 
 The repo's `CLAUDE.md` is the overall agent-orientation doc — read it

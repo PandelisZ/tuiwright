@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntFlag
-from typing import Final
+from typing import Final, Literal
 
 ESC: Final[bytes] = b"\x1b"
 CSI: Final[bytes] = b"\x1b["
@@ -203,6 +203,20 @@ def _parse_combo(spec: str) -> tuple[Mod, str]:
     if key == "backtab":
         return mods | Mod.SHIFT, "tab"
     return mods, _CHAR_NAMES.get(key, key)
+
+
+def encode_key_event(spec: str, event: Literal["down", "up"], *, kitty_flags: int) -> bytes:
+    """Only the press or only the release of a key.
+
+    Raises if the app hasn't asked for releases: a terminal can't send one.
+    """
+    if not kitty_flags & KITTY_EVENT_TYPES:
+        raise ValueError(
+            "the app has not asked for key releases (kitty keyboard protocol, event types)"
+        )
+    both = encode_key(spec, kitty_flags=kitty_flags)
+    press = encode_key(spec, kitty_flags=kitty_flags & ~KITTY_EVENT_TYPES)
+    return press if event == "down" else both.removeprefix(press)
 
 
 def encode_key(spec: str, *, kitty_flags: int = 0, app_cursor: bool = False) -> bytes:
@@ -414,17 +428,26 @@ def encode_mouse(
     pressed: bool = True,
     modifiers: Mod | tuple[str, ...] = Mod.NONE,
     motion: bool = False,
+    sgr: bool = True,
 ) -> bytes:
-    """Encode a single SGR 1006 mouse event.
+    """Encode a single mouse event.
 
     Rows and columns are 1-based, matching the wire format. The session
     layer accepts 0-based coordinates and adds 1 before calling here.
+    ``sgr=False`` gives the original encoding, for apps that never turned
+    on mode 1006: one byte per value, and releases don't say which button.
     """
     btn = resolve_button(button)
     mods = resolve_modifiers(modifiers) if isinstance(modifiers, tuple) else modifiers
     cb = btn.code | _mouse_modifier_bits(mods)
     if motion:
         cb |= 32
+    if not sgr:
+        if not pressed:
+            cb = cb & ~0b11 | 0b11
+        if max(row, col) > 223:
+            raise ValueError("this app's mouse mode can't express positions beyond column 223")
+        return CSI + b"M" + bytes([32 + cb, 32 + col, 32 + row])
     final = b"M" if pressed else b"m"
     return CSI + b"<" + str(cb).encode() + b";" + str(col).encode() + b";" + str(row).encode() + final
 

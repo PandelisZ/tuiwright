@@ -1,6 +1,13 @@
 """``tuiwright`` command-line entry point.
 
-Subcommands:
+Driving an app one command at a time (see ``_live.py``):
+
+- ``run`` starts it in the background; ``press``, ``type``, ``paste``,
+  ``click``, ``scroll``, ``resize`` and ``wait`` act on it and print the
+  screen; ``screen``, ``screenshot`` and ``report`` look at it; ``sessions``
+  lists and ``close`` ends sessions
+
+Recording:
 
 - ``record`` — run a TUI interactively and record to an asciinema cast
 - ``codegen`` — turn a cast into a pytest test file
@@ -17,6 +24,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from tuiwright import __version__
 
@@ -37,7 +45,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Playwright-style end-to-end testing for TUI applications.",
     )
     parser.add_argument("--version", action="version", version=f"tuiwright {__version__}")
-    sub = parser.add_subparsers(dest="cmd")
+    sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
+    _add_live_commands(sub)
 
     # ----- record ----------------------------------------------------
     p_record = sub.add_parser(
@@ -215,6 +224,141 @@ def _cmd_record(args: argparse.Namespace) -> int:
         )
 
     return exit_status
+
+
+# ---------------------------------------------------------------------------
+# live sessions
+# ---------------------------------------------------------------------------
+
+
+def _add_live_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    from tuiwright._live import DEFAULT_NAME
+
+    def add(name: str, summary: str) -> argparse.ArgumentParser:
+        parser = sub.add_parser(name, help=summary, description=summary)
+        parser.add_argument("-s", "--session", default=DEFAULT_NAME, help="Session name.")
+        parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+        parser.set_defaults(_handler=_cmd_live)
+        return parser
+
+    def add_search(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--regex", action="store_true", help="TEXT is a regular expression.")
+        parser.add_argument("--region", metavar="TITLE", help="Look only inside the box titled TITLE.")
+        parser.add_argument("--timeout", type=float, help="Seconds to wait (default: 5).")
+
+    run = add("run", "Start an app in a background session and print its screen.")
+    run.add_argument("--cols", type=int, default=100)
+    run.add_argument("--rows", type=int, default=30)
+    run.add_argument("--cwd", default=".", help="Directory to run in.")
+    run.add_argument(
+        "-e", "--env", action="append", default=[], metavar="NAME=VALUE", help="Set a variable."
+    )
+    run.add_argument("argv", nargs=argparse.REMAINDER, metavar="CMD", help="The app to run.")
+
+    screen = add("screen", "Print the screen.")
+    screen.add_argument(
+        "--scrollback", action="store_true", help="Include rows that scrolled off the top."
+    )
+    press = add("press", "Press keys, such as: press ctrl+p down down enter")
+    press.add_argument("keys", nargs="+", metavar="KEY")
+    press.add_argument("--times", type=int, default=1, help="Repeat the keys.")
+    type_ = add("type", "Type text.")
+    type_.add_argument("text")
+    type_.add_argument("--enter", action="store_true", help="Press enter afterwards.")
+    paste = add("paste", "Paste text as one block.")
+    paste.add_argument("text")
+    click = add("click", "Click text once it appears, or a position.")
+    click.add_argument("text", nargs="?")
+    click.add_argument("--at", nargs=2, type=int, metavar=("ROW", "COL"), help="Counted from 0.")
+    click.add_argument("--nth", type=int, help="Which match, from 0, if there are several.")
+    click.add_argument("--button", choices=["left", "middle", "right"], default="left")
+    click.add_argument("--double", action="store_true", help="Double-click.")
+    add_search(click)
+    scroll = add("scroll", "Turn the mouse wheel.")
+    scroll.add_argument("direction", choices=["up", "down", "left", "right"])
+    scroll.add_argument("--lines", type=int, default=3)
+    scroll.add_argument("--at", nargs=2, type=int, metavar=("ROW", "COL"), help="Default: middle.")
+    resize = add("resize", "Change the terminal size.")
+    resize.add_argument("cols", type=int)
+    resize.add_argument("rows", type=int)
+    wait = add("wait", "Wait for text, for the screen to settle, or for the app to exit.")
+    wait.add_argument("text", nargs="?")
+    wait.add_argument("--gone", action="store_true", help="Wait for TEXT to disappear.")
+    wait.add_argument("--stable", action="store_true", help="Wait for the screen to stop changing.")
+    wait.add_argument("--exit", action="store_true", help="Wait for the app to exit.")
+    add_search(wait)
+    screenshot = add("screenshot", "Save the screen as a .png or .svg image.")
+    screenshot.add_argument("path")
+    report = add("report", "Save every step so far as an HTML and a Markdown report.")
+    report.add_argument("path")
+    add("sessions", "List running sessions.")
+    close = add("close", "Stop the app and end the session.")
+    close.add_argument("--all", action="store_true", help="Close every session.")
+
+
+def _cmd_live(args: argparse.Namespace) -> int:
+    from tuiwright._live import LiveError
+
+    try:
+        return _run_live(args)
+    except LiveError as error:
+        if args.json:
+            print(json.dumps({"error": str(error)}))
+        else:
+            sys.stderr.write(f"error: {error}\n")
+        return 1
+
+
+def _run_live(args: argparse.Namespace) -> int:
+    from tuiwright import _live
+
+    options = {
+        k: v for k, v in vars(args).items() if k not in ("cmd", "_handler", "session", "json")
+    }
+    name, command = args.session, args.cmd
+    if command == "sessions":
+        found = _live.names()
+        print(json.dumps(found) if args.json else "\n".join(found) or "no sessions")
+        return 0
+    if command == "close":
+        for target in _live.names() if options["all"] else [name]:
+            reply = _live.request(target, "close")
+            print(json.dumps(reply) if args.json else f"closed {target}; recording: {reply['cast']}")
+        return 0
+    if command == "run":
+        argv = options.pop("argv")
+        argv = argv[1:] if argv[:1] == ["--"] else argv
+        if not argv:
+            raise _live.LiveError("give a command to run, such as: tuiwright run htop")
+        bad = [pair for pair in options["env"] if "=" not in pair]
+        if bad:
+            raise _live.LiveError(f"--env takes NAME=VALUE, not {bad[0]!r}")
+        options["env"] = dict(pair.split("=", 1) for pair in options["env"])
+        options["cwd"] = str(Path(options["cwd"]).resolve())
+        reply = _live.launch(name, argv=argv, **options)
+    else:
+        if "path" in options:
+            options["path"] = str(Path(options["path"]).resolve())
+        reply = _live.request(name, command, **options)
+    if args.json:
+        print(json.dumps(reply))
+    elif "path" in reply:
+        print(reply["path"])
+    else:
+        print(_format_screen(reply))
+    return 0
+
+
+def _format_screen(reply: dict[str, Any]) -> str:
+    """The screen with row numbers, which ``click --at`` takes."""
+    state = "running" if reply["exit_code"] is None else f"exited with code {reply['exit_code']}"
+    cursor = "" if reply["cursor"] is None else ", cursor at row {} col {}".format(*reply["cursor"])
+    lines = reply["screen"].split("\n")
+    while lines and not lines[-1]:
+        lines.pop()
+    width = len(str(len(lines)))
+    head = f"[{reply['session']}: {state}, {reply['cols']}x{reply['rows']}{cursor}]"
+    return "\n".join([head, *(f"{i:>{width}} {line}".rstrip() for i, line in enumerate(lines))])
 
 
 # ---------------------------------------------------------------------------

@@ -75,6 +75,7 @@ await tui.start("myapp", env=my_env, inherit_env=False)  # only PATH, HOME, loca
 | `tui.clipboard` | Last text copied through the terminal (OSC 52) |
 | `tui.bell_count` | Number of bells |
 | `tui.osc(code)` | Payloads of any other OSC sequence, e.g. notifications (`9`) |
+| `tui.full_text` | Rows that scrolled off the top, then the screen |
 | `tui.exit_code` | Exit code, `-N` for signal N, `None` while running |
 
 `tuiwright` also answers terminal queries (cursor position, device
@@ -165,7 +166,11 @@ async def test_two_panes(tui_factory):
 | `tui.wait_for_stable(...)` | Settle on no-change |
 | `tui.region(title=, rows=, cols=)` | [Screen subview](screens.md) |
 | `tui.assert_region(...)` | Convenience assertion |
-| `tui.png()` | Render current cast to PNG via `agg` |
+| `tui.get_by_text / get_by_style / get_by_link(...)` | [Locators](../guides/locators.md) |
+| `tui.key_down / key_up / mouse_down / mouse_up(...)` | Hold a key or button |
+| `tui.send(bytes)`, `tui.signal("SIGTERM")` | Raw input; signals |
+| `tui.png()`, `tui.svg()` | [Screenshots](../snapshots/png.md) |
+| `tui.save_trace(path)` | [Report](../guides/reports.md) of every step so far |
 
 ## Configuration
 
@@ -187,9 +192,9 @@ TuiConfig(
     default_timeout=5.0,
     poll_interval=0.02,
     stable_quiet_ms=50,
-    agg_path=None,           # auto-discovered from PATH
     cast_dir=None,           # tempdir per session
     strict_mouse=False,      # warn instead of raise
     answer_queries=True,     # reply to terminal queries
+    scrollback=10_000,       # rows kept after they scroll off the top
 )
 ```

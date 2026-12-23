@@ -15,7 +15,8 @@ applied; use ``snapshot(extension_class=PNGSnapshotExtension)`` for pixels.
 
 CLI flags:
   --tui-trace=on|retain-on-failure|off  (default: retain-on-failure)
-      Keep the asciinema cast file after the test.
+      Keep the recording (.cast) and the step-by-step report (.html, and .md
+      for coding agents) after the test.
   --tui-cols, --tui-rows
       Default terminal dimensions for every session.
 """
@@ -54,7 +55,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store",
         default="retain-on-failure",
         choices=_TRACE_MODES,
-        help="When to retain the asciinema cast file: on | retain-on-failure | off.",
+        help="When to keep recordings and step reports: on | retain-on-failure | off.",
     )
     group.addoption(
         "--tui-cols",
@@ -81,7 +82,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--tui-trace-dir",
         action="store",
         default=None,
-        help="Directory for retained cast files (defaults to ./trace).",
+        help="Directory for recordings and reports (defaults to the test's tmp_path).",
     )
 
 
@@ -131,6 +132,7 @@ async def tui(
     cast_target = Path(trace_dir) if trace_dir else tmp_path
     tui_config.cast_dir = cast_target
     session = TuiSession(tui_config)
+    session.name = request.node.name
     request.node.stash.setdefault(_SESSIONS, []).append(session)
     try:
         yield session
@@ -154,6 +156,7 @@ async def tui_factory(
 
     def make() -> TuiSession:
         s = TuiSession(TuiConfig(**vars(tui_config)))
+        s.name = f"{request.node.name}-{len(sessions) + 1}"
         sessions.append(s)
         request.node.stash.setdefault(_SESSIONS, []).append(s)
         return s
@@ -183,11 +186,12 @@ def _handle_cast_retention(
     if mode == "off":
         _safe_unlink(session._cast_path)  # type: ignore[attr-defined]
         return
-    if mode == "on":
-        return  # leave wherever it was written
-    # retain-on-failure (default)
     reports = (getattr(request.node, f"rep_{when}", None) for when in ("setup", "call"))
     if any(rep is not None and rep.failed for rep in reports):
+        return  # the report was written at the moment of failure
+    if mode == "on":
+        if session._argv:
+            session.save_trace(session.cast_path)
         return
     _safe_unlink(session._cast_path)  # type: ignore[attr-defined]
 
@@ -209,13 +213,19 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
     if not rep.failed or rep.when == "teardown":
         return
     # Fixtures are still alive here, so this is what the terminal looked like
-    # at the moment of failure. Wait errors already carry it.
-    if call.excinfo is not None and call.excinfo.errisinstance(TuiTimeoutError):
-        return
+    # at the moment of failure.
     started = [s for s in item.stash.get(_SESSIONS, []) if s._argv]
+    in_error = call.excinfo is not None and call.excinfo.errisinstance(TuiTimeoutError)
     for i, session in enumerate(started):
         name = "tuiwright session" + (f" {i + 1}" if len(started) > 1 else "")
-        rep.sections.append((name, session._describe()))
+        # Wait errors already carry the state of the session that failed.
+        lines = [] if in_error else [session._describe()]
+        if item.config.getoption("--tui-trace") != "off":
+            error = call.excinfo.exconly() if call.excinfo is not None else None
+            report = session.save_trace(session.cast_path, error=error)
+            lines.append(f"report: {report}\nfor coding agents: {report.with_suffix('.md')}")
+        if lines:
+            rep.sections.append((name, "\n".join(lines)))
 
 
 # -----------------------------------------------------------------------

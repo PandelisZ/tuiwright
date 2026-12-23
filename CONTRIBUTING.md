@@ -16,15 +16,6 @@ uv run pytest -x --tb=short                  # first failure, short trace
 
 `uv` will auto-install Python 3.12 if needed.
 
-For PNG regression tests you also need [`agg`](https://github.com/asciinema/agg):
-
-```bash
-brew install agg                       # macOS
-cargo install --git https://github.com/asciinema/agg
-```
-
-Tests skip PNG assertions gracefully when `agg` isn't on `PATH`.
-
 ## Project layout
 
 ```
@@ -32,11 +23,17 @@ src/tuiwright/
 ├── session.py            # TuiSession — the public async API
 ├── screen.py             # Screen, Region, Cell, Color, Cursor
 ├── _pty.py               # ptyprocess wrapper + raw-mode setup
-├── _emulator.py          # pyte + DEC private-mode tracking
+├── _emulator.py          # escape sequences → grid, modes, query replies
+├── _grid.py              # cells, wrapping, scrolling, scrollback
+├── locator.py            # get_by_text / get_by_style / get_by_link
+├── _render.py, _glyphs.py # SVG and PNG screenshots
+├── _live.py              # background sessions for the CLI
 ├── _input.py             # key / mouse / paste / focus encoders
 ├── _trace/recorder.py    # asciinema cast v2 writer
+├── _trace/steps.py       # what the test did
+├── _trace/report.*       # failure report, HTML and Markdown
 ├── _snapshot/cells.py    # syrupy extension for Screen
-├── _snapshot/png.py      # syrupy extension for PNG via agg
+├── _snapshot/png.py      # PNG snapshots
 └── pytest_plugin.py      # fixtures, marker, CLI flags
 tests/
 ├── fixtures/demo_app.py  # the hand-rolled TUI used as a target
@@ -91,7 +88,7 @@ Open an issue at https://github.com/PandelisZ/tuiwright/issues with:
 - the command that spawns your TUI
 - the expected vs actual screen text (or attach the cast file from a
   failing test — they're plain JSON)
-- `uv pip freeze | grep -E "tuiwright|pyte|ptyprocess"` output
+- `uv pip freeze | grep -E "tuiwright|ptyprocess"` output
 
 A failing case in the form of a test against `tests/fixtures/demo_app.py`
 or a small standalone script is hugely appreciated.

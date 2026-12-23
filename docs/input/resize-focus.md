@@ -11,7 +11,7 @@ the hood:
 
 1. `ioctl(fd, TIOCSWINSZ, …)` on the PTY master — the kernel
    delivers `SIGWINCH` to the child's process group.
-2. The internal `pyte.Screen` is resized to match so subsequent
+2. The internal grid is resized to match so subsequent
    reads use the new geometry.
 3. `TuiConfig.cols` / `rows` are updated for any downstream logic
    (snapshot dimensions, etc).

@@ -13,9 +13,8 @@ runners on GitHub Actions, CircleCI, and GitLab CI all qualify.
 A complete workflow that:
 
 - Tests on Ubuntu + macOS, Python 3.11 / 3.12 / 3.13
-- Installs `agg` for PNG snapshot tests
 - Runs a 5-iteration flake check
-- Uploads recordings of failed tests
+- Uploads recordings and reports of failed tests
 
 ```yaml title=".github/workflows/test.yml"
 name: Tests
@@ -44,9 +43,6 @@ jobs:
 
       - name: Install Python
         run: uv python install ${{ matrix.python }}
-
-      - name: Install agg (for PNG snapshots)
-        run: cargo install --git https://github.com/asciinema/agg
 
       - name: Install your TUI binary
         run: cargo build --release && cp target/release/myapp /usr/local/bin/
@@ -110,13 +106,13 @@ async def test_thing(tui):
     ...
 ```
 
-## Saving cast files on failure
+## Reports and recordings of failed tests
 
-Recordings of failed tests are kept, by default in each test's `tmp_path`.
+A [step-by-step report](reports.md) and a recording of each failed test are kept, by default in each test's `tmp_path`.
 `--tui-trace-dir=traces` collects them in one folder to upload, as in the
 workflow above.
 
-Open them locally with
+Open the `.html` report in a browser. Play the recording with
 [asciinema-player](https://docs.asciinema.org/manual/player/), or
 render to GIF with `agg cast.cast out.gif` for sharing in an issue.
 
@@ -132,8 +128,6 @@ supports natively:
 
 - uses: Swatinem/rust-cache@v2
 ```
-
-The `agg` install costs ~30 s without cache, ~5 s with.
 
 ## Parallelism
 

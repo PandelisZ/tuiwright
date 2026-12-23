@@ -142,12 +142,15 @@ nav:
   - Guides:
       - Write good tests: guides/writing-tests.md
       - Wait for the app: concepts/waiting.md
+      - Find things on screen: guides/locators.md
       - Debug a failing test: guides/debugging.md
+      - Read a failure report: guides/reports.md
       - Run in CI: guides/ci.md
       - Screen snapshots: snapshots/cell-grid.md
-      - PNG snapshots: snapshots/png.md
+      - Screenshots: snapshots/png.md
   - Coding agents:
       - Set up your agent: guides/ai-agents.md
+      - Drive an app from the shell: guides/cli-sessions.md
   - Reference:
       - Sessions: concepts/sessions.md
       - Screens and regions: concepts/screens.md
@@ -160,4 +163,5 @@ nav:
       - Command-line flags: pytest/cli.md
       - Python API: api.md
       - Architecture: concepts/architecture.md
+  - Compare: compare.md
   - Changelog: changelog.md

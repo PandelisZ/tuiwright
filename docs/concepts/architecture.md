@@ -5,8 +5,7 @@ description: "How tuiwright works inside: pseudo-terminal, emulator, input encod
 # Architecture
 
 `tuiwright` is built as six layers. Each one has a single
-responsibility, and each one is replaceable in principle (e.g. swap
-`pyte` for `libvterm` without touching the input encoders).
+responsibility.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -24,7 +23,7 @@ responsibility, and each one is replaceable in principle (e.g. swap
 │ 3. Input encoders                                           │
 │    Key→bytes, mouse SGR (1006), bracketed paste, focus      │
 ├─────────────────────────────────────────────────────────────┤
-│ 2. Terminal emulator (tokenizer + pyte)                     │
+│ 2. Terminal emulator (tokenizer + grid)                     │
 │    Parse PTY bytes → Screen + mode tracking,                │
 │    answers to terminal queries                              │
 ├─────────────────────────────────────────────────────────────┤
@@ -53,19 +52,16 @@ bytes.
 
 ## Layer 2 — Terminal emulator
 
-`tuiwright._emulator.Emulator` puts a tokenizer (`_sequences.py`) in front of
-`pyte.Screen`:
+Three modules, from bytes to cells:
 
-- Splits output into whole escape sequences. It handles or drops the ones
-  pyte would misread and draw as text.
-- Answers queries such as cursor position and device attributes, as a
-  terminal would.
-- Keeps the alternate screen separate and tracks the kitty keyboard flags.
-- Subclasses `pyte.Screen` to track every DEC private mode the app
-  enables — mouse (1000/1002/1003/1006), bracketed paste (2004), focus
-  (1004), alt screen (1049).
-- Exposes `cells()`, `revision` (bumps on every feed), and the
-  current mode set.
+- `_sequences.py` splits output into whole escape sequences.
+- `_emulator.py` carries them out. It also answers queries such as cursor
+  position and device attributes, and keeps track of modes, the title, the
+  clipboard and bells.
+- `_grid.py` is the grid: writing, wrapping, scrolling, margins, erasing, the
+  alternate screen and scrollback.
+
+The tests compare it with [three other terminals](../compare.md#how-the-terminal-is-checked).
 
 Why tracking DEC modes matters: when you call
 `tui.click(row, col)` against an app that hasn't enabled mouse
@@ -127,7 +123,7 @@ entry-point. Installing the package gives you:
 - `screen_snapshot` fixture
 - `@pytest.mark.tui(cols=120, rows=40, timeout=10)`
 - `--tui-trace`, `--tui-cols`, `--tui-rows`, `--tui-timeout` CLI flags
-- Automatic asciinema cast retention on failed tests
+- A recording and a step-by-step report for failed tests
 
 ## Two snapshot extensions
 
@@ -137,7 +133,7 @@ Living off to the side of the main layers:
   `Screen` to a text file with ASCII frame + JSON sidecar of cell
   attributes. Reviewable as a PR diff.
 - `tuiwright.PNGSnapshotExtension` — renders the current
-  cast file to PNG via `agg`, then pixel-diffs with `pixelmatch`.
+  screen to PNG, then pixel-diffs with `pixelmatch`.
 
 Both plug into syrupy, so you get `--snapshot-update` and the rest of
 syrupy's review machinery for free.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from tuiwright._emulator import Emulator
-from tuiwright._sequences import normalize_sgr
 from tuiwright.screen import Position, Screen
 
 
@@ -25,13 +24,13 @@ def render(data: bytes | str, cols: int = 40, rows: int = 5) -> Screen:
         b"\x1b_Gi=1;AAAA\x1b\\",
         b"\x1b]8;;http://example.com\x1b\\",
         b"\x1b[>15u",
-        b"\x1b[<1u",  # Roder sends this on exit; pyte drew "1u"
+        b"\x1b[<1u",  # Roder sends this on exit; an earlier parser drew "1u"
         b"\x1b[=1;1u",
         b"\x1b[>4;2m",
         b"\x1b[!p",
         b"\x1b[2 q",
         b"\x1b[?2026$p",
-        b"\x1b[1;2;3A",  # wrong parameter count: pyte raises
+        b"\x1b[1;2;3A",  # wrong parameter count
         b"\x1b[?5n",
         b"\x1b]0;cut short\x1b[0m",
     ],
@@ -53,8 +52,9 @@ def test_colon_and_semicolon_colours_agree() -> None:
 
 
 def test_underline_colour_does_not_become_other_attributes() -> None:
-    assert normalize_sgr("1;58;2;4;7;9;3") == [1, 3]
-    assert normalize_sgr("58:5:7;4:3;4:0") == [4, 24]
+    cell = render("\x1b[1;58;2;4;7;9;3mx").cell(0, 0)
+    assert (cell.bold, cell.italic, cell.underline, cell.reverse) == (True, True, False, False)
+    assert cell.underline_color.rgb == "040709"
 
 
 def test_wide_characters_have_no_phantom_spaces() -> None:
@@ -111,7 +111,7 @@ def test_scroll_and_repeat() -> None:
         (b"\x1b[>5u\x1b[?u", b"\x1b[?5u"),
         (b"\x1b[?2004h\x1b[?2004$p", b"\x1b[?2004;1$y"),
         (b"\x1b[18t", b"\x1b[8;5;40t"),
-        (b"\x1b]11;?\x07", b"\x1b]11;rgb:0000/0000/0000\x1b\\"),
+        (b"\x1b]11;?\x07", b"\x1b]11;rgb:0000/0000/0000\x07"),
         (b"\x1bP+q544e\x1b\\", b"\x1bP0+r\x1b\\"),
     ],
 )
@@ -140,7 +140,7 @@ def test_kitty_flags_stack() -> None:
 def test_title_clipboard_bell_and_osc_log() -> None:
     emu = Emulator(cols=10, rows=2)
     emu.feed(b"\x1b]2;My App\x07\x1b]52;c;aMOpbGxv\x07\x07\x1b]9;4;1;50\x1b\\")
-    assert emu.screen.title == "My App"
+    assert emu.title == "My App"
     assert emu.clipboard == "héllo"
-    assert emu.screen.bell_count == 1  # the BELs ending an OSC don't count
+    assert emu.bell_count == 1  # the BELs ending an OSC don't count
     assert ("9", "4;1;50") in emu.osc_log

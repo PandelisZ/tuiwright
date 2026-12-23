@@ -12,7 +12,7 @@ agents look for different paths.
 
 `tuiwright` is a black-box end-to-end testing framework for terminal
 applications. It spawns a TUI binary under a real PTY, parses output
-through a VT102 emulator (`pyte`), and exposes a Playwright-style
+through its own terminal emulator, and exposes a Playwright-style
 async API for input and assertions. **Not** a TUI itself; it drives
 TUIs.
 
@@ -23,13 +23,19 @@ src/tuiwright/
 ├── session.py            # TuiSession — main async API
 ├── screen.py             # Screen, Region, Cell, Color, Cursor
 ├── _pty.py               # ptyprocess wrapper + raw-mode line discipline
-├── _sequences.py         # escape-sequence tokenizer in front of pyte
-├── _emulator.py          # pyte + modes, alt screen, query replies
+├── _sequences.py         # escape-sequence tokenizer
+├── _emulator.py          # escape sequences → grid, modes, query replies
+├── _grid.py              # cells, wrapping, scrolling, scrollback
+├── locator.py            # get_by_text / get_by_style / get_by_link
+├── _render.py, _glyphs.py # SVG and PNG screenshots
+├── _live.py              # background sessions for the CLI
 ├── _env.py               # the child's environment
 ├── _input.py             # key / mouse / paste / focus encoders
 ├── _trace/recorder.py    # asciinema cast v2 writer
+├── _trace/steps.py       # what the test did
+├── _trace/report.*       # failure report, HTML and Markdown
 ├── _snapshot/cells.py    # syrupy extension for Screen
-├── _snapshot/png.py      # syrupy extension for PNG via agg
+├── _snapshot/png.py      # PNG snapshots
 └── pytest_plugin.py      # tui / tui_factory fixtures, marker, CLI flags
 tests/
 ├── fixtures/demo_app.py  # hand-rolled TUI used as the test target
@@ -50,7 +56,7 @@ scripts/docs/             # runs the front page demo; writes llms.txt and Markdo
 
 ```bash
 uv sync --all-extras --group dev
-uv run pytest               # ~13 s, ~300 tests
+uv run pytest               # ~25 s, ~1200 tests
 ```
 
 For docs:
@@ -60,9 +66,6 @@ uv run --group docs mkdocs serve         # localhost:8000
 uv run --group docs mkdocs build --strict
 ```
 
-For PNG snapshot regression: `brew install agg` or
-`cargo install --git https://github.com/asciinema/agg`. Tests skip
-PNG assertions gracefully without it.
 
 ## How to run tests
 
@@ -95,10 +98,9 @@ PNG assertions gracefully without it.
   pass through verbatim instead of being eaten by VERASE / IXON. If
   you add a code path that creates a `PtyProcess` directly, set raw
   mode yourself.
-- **Cast file is the single source of truth for replay + PNG.** Every
+- **Cast file is the single source of truth for replay.** Every
   byte the child emits is tee'd to an asciinema v2 file.
-  `tui.png()` invokes `agg` against the *current* cast position; the
-  recorder must flush on every chunk.
+  The recorder must flush on every chunk.
 - **Tests must be deterministic.** A new test is not merged unless
   the full suite passes zero-flake across at least five consecutive
   runs. This is non-negotiable — flaky tests are worse than no tests.
@@ -134,12 +136,13 @@ Mirror existing `wait_for_*`: take `timeout=`, default to
 
 ## Skills available
 
-Three skills bundled at `.agents/skills/` (and mirrored at
+Four skills bundled at `.agents/skills/` (and mirrored at
 `.claude/skills/` for Claude-specific runtimes):
 
 - **tuiwright-test** — scaffold a new test with proper fixtures,
   waits, snapshot patterns
 - **tuiwright-run** — pick the right pytest invocation for a goal
+- **tuiwright-drive** — use an app from the shell, screen by screen
 - **tuiwright-debug** — diagnose flaky / hanging / mysterious
   failures
 

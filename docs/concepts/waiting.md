@@ -85,6 +85,26 @@ await tui.press("q")
 assert await tui.wait_for_exit() == 0
 ```
 
+## Title, clipboard, bell and cursor
+
+```python
+await tui.wait_for_title("Inbox")               # contains; regex=True for a pattern
+copied = await tui.wait_for_clipboard()         # copied since the last input
+await tui.wait_for_clipboard("hello")           # the clipboard contains this
+await tui.wait_for_bell()                       # rang since the last input
+await tui.wait_for_cursor(row=4, shape="bar")   # also col= and hidden=
+```
+
+## `wait_for_output`
+
+Some apps print into the normal terminal and let old lines scroll away.
+`wait_for_output` finds text even after it has left the screen:
+
+```python
+await tui.wait_for_output("Compiled 212 crates", timeout=60)
+print(tui.full_text)       # everything, scrolled away or not
+```
+
 ## `wait_for_predicate`
 
 For conditions that aren't a text match:
@@ -105,7 +125,7 @@ Use this for:
 - Cursor position checks
 - Cell-attribute checks ("the OK button should turn green")
 - Cross-region invariants ("all error rows should have a ✗ in col 0")
-- State outside the screen: `tui.title`, `tui.clipboard`, `tui.bell_count`
+- State outside the screen, such as `tui.osc(9)`
 
 ## `wait_for_stable`
 

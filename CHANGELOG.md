@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+Find things by text, style or link, and click them. Every failed test now
+comes with a report that steps through it, and `tuiwright run` lets a coding
+agent use an app from the shell. A new terminal engine fixes many drawing
+errors and is about 20 times faster.
+
+This release follows an audit against Microsoft's
+[tui-test](https://github.com/microsoft/tui-test); see
+[how they compare](https://pandelisz.github.io/tuiwright/compare/).
+
+**Upgrading from 0.3:** run `pytest --snapshot-update` and check the diff.
+Snapshots now record dim text, underline styles and links, and the 16 theme
+colours by name (`"red"`, and `"yellow"` where it used to say `"brown"`). PNG
+snapshots are drawn differently. Remove `agg_path` and `png(theme=)`.
+
+### Added
+- **Locators**: `get_by_text`, `get_by_style` and `get_by_link`, narrowed with
+  `with_style`, `after`, `before`, `on_row_of`, `or_`, `first`, `last` and
+  `nth`. They wait, click, hover and drag. Actions need exactly one match.
+- **Errors name the nearest miss**: the right text in the wrong colour, case or
+  place, or the box titles that do exist.
+- **Failure reports**: an HTML page with the screen after every step, and a
+  Markdown version for coding agents. `save_trace` writes one at any time.
+- **Sessions from the shell**: `tuiwright run`, `press`, `type`, `click`,
+  `wait`, `screen`, `screenshot`, `report`, `close` and others.
+- **Screenshots without other tools**: `tui.svg()` is new, and `tui.png()` no
+  longer needs `agg`.
+- **`wait_for_title`, `wait_for_clipboard`, `wait_for_bell`,
+  `wait_for_cursor`.**
+- **Scrollback**: `full_text`, and `wait_for_output` for text that has scrolled
+  away.
+- **`key_down`, `key_up`, `mouse_down`, `mouse_up`, `send` and `signal`.**
+- **Cells** have `dim`, `hidden`, `underline_style`, `underline_color` and
+  `link`; the cursor has a `shape`.
+- **`tuiwright-drive`**, an agent skill for the shell commands.
+
+### Changed
+- **The terminal engine is our own**, replacing `pyte`. The tests compare it
+  with Alacritty, Ghostty and xterm.js on 410 inputs.
+- Recordings are named after their test.
+- Apps that turn on mouse tracking without SGR mode get the original encoding.
+
+### Fixed
+- Clearing the scrollback (`CSI 3 J`, sent by `clear`) blanked the screen.
+- Scrolling, inserting and deleting lines could leave old rows behind.
+- Borders drawn with the line-drawing character set showed as letters.
+- `ESC E`, origin mode, several tab and cursor movements, wide characters at
+  the right edge, and overwriting half of a wide character.
+
+### Removed
+- `TuiConfig.agg_path` and the `theme` argument of `png()`.
+
 ## [0.3.0] - 2026-12-23
 
 Key presses follow the kitty keyboard protocol, so `shift+enter` arrives as

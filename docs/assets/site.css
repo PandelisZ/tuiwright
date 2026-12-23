@@ -125,8 +125,6 @@
 .home-demo__run button { background: var(--mark); color: #14191c; font-weight: 700; padding: 0.35rem 0.9rem; border-radius: 0.3rem; min-width: 7rem; text-align: center; }
 .home-demo__screen { background: var(--term-bg); display: grid; align-items: center; padding: 1.2rem 1.4rem; }
 .home-demo__screen svg { display: block; width: 100%; height: auto; fill: var(--term-fg); font: 16.5px var(--md-code-font-family); }
-.home-demo__screen .box path { fill: none; stroke: var(--term-line); stroke-width: 1.5; }
-.home-demo__screen .cursor { fill: var(--mark); }
 .home-demo .home-note { grid-column: 1 / -1; margin: 0; max-width: none; padding: 0.7rem 1rem; border-top: 1px solid var(--md-default-fg-color--lightest); color: var(--md-default-fg-color--light); font-size: 0.7rem; }
 
 .home-split { display: grid; grid-template-columns: 1fr 1.6fr; gap: 1.6rem 3rem; align-items: center; }

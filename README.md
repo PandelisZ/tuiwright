@@ -48,7 +48,8 @@ asyncio_mode = "auto"
 npx skills add PandelisZ/tuiwright
 ```
 
-This installs three skills: writing tests, running them, and debugging them.
+This installs four skills: writing tests, running them, debugging them, and
+using an app from the shell.
 Or tell any agent to read `https://pandelisz.github.io/tuiwright/llms.txt`.
 See [Set up your coding agent](https://pandelisz.github.io/tuiwright/guides/ai-agents/).
 
@@ -80,8 +81,18 @@ protocol), mouse, paste, focus and resize. It also answers the app's terminal
 queries.
 
 **Compares whole screens.** `assert tui.screen == screen_snapshot` saves
-characters, colours and styles to a text file that reads well in a diff. PNG
-snapshots are available through [`agg`](https://github.com/asciinema/agg).
+characters, colours and styles to a text file that reads well in a diff. `tui.png()`
+and `tui.svg()` take screenshots.
+
+**Finds things by text, style or link.**
+`await tui.get_by_text("Delete").on_row_of("report.pdf").click()`. If it doesn't
+match, the error names the nearest miss.
+
+**Writes a report for every failed test**: a page that steps through the test
+with the screen after each step, and a Markdown version for coding agents.
+
+**Works from the shell too.** `tuiwright run -- myapp` keeps an app open;
+`tuiwright press`, `type` and `click` print the screen after each command.
 
 **Writes tests for you.** `tuiwright record -o tests/test_flow.py myapp` lets
 you use the app, then generates a test with a wait after each step.
@@ -93,13 +104,11 @@ you use the app, then generates a test with a wait after each step.
 | `pexpect`, `expect` | Match a stream of text; they don't know where things are on a full-screen display |
 | Textual `Pilot`, `teatest`, Ratatui's `TestBackend` | Fast tests inside one framework, without your real program or a terminal. Use both. |
 | `vhs`, `asciinema` | Made for recording demos |
-| Microsoft `tui-test` | The same idea for TypeScript, with its own test runner |
+| Microsoft `tui-test` | The same idea in Rust, for six languages and Windows too. [Side by side](https://pandelisz.github.io/tuiwright/compare/) |
 
 ## Limitations
 
 - macOS and Linux only. Windows support is on the roadmap.
-- Mouse input uses SGR encoding (mode 1006), which current apps and libraries
-  use. The older X10 and urxvt encodings are not supported.
 - Sixel and kitty graphics are ignored: images don't appear in `tui.screen`.
 
 ## Contributing

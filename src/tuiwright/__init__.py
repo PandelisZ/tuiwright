@@ -15,6 +15,7 @@ Quick start:
 
 from typing import TYPE_CHECKING, Any
 
+from tuiwright.locator import Locator, Match
 from tuiwright.screen import Cell, Color, Cursor, Position, Region, Screen
 from tuiwright.session import TuiConfig, TuiExitedError, TuiSession, TuiTimeoutError
 
@@ -25,6 +26,8 @@ __all__ = [
     "Cell",
     "Color",
     "Cursor",
+    "Locator",
+    "Match",
     "PNGSnapshotExtension",
     "Position",
     "Region",
@@ -37,7 +40,7 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def __getattr__(name: str) -> Any:
